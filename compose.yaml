@@ -1,0 +1,105 @@
+name: reader-foundation
+
+x-database-url: &database-url ${DATABASE_URL:-postgresql://reader:reader-local@db:5432/reader}
+x-job-settings: &job-settings
+  JOB_LEASE_SECONDS: ${JOB_LEASE_SECONDS:-12}
+  WORKER_POLL_SECONDS: ${WORKER_POLL_SECONDS:-1}
+  WORKER_STALE_SECONDS: ${WORKER_STALE_SECONDS:-6}
+  DEMO_STEP_SECONDS: ${DEMO_STEP_SECONDS:-2}
+
+services:
+  db:
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_DB: reader
+      POSTGRES_USER: reader
+      POSTGRES_PASSWORD: reader-local
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U reader -d reader]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build: ./backend
+    command: [python, -m, app.migrate]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    build: ./backend
+    environment:
+      <<: *job-settings
+      DATABASE_URL: *database-url
+      APP_ORIGIN: http://127.0.0.1:8080
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-30}
+      OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-512}
+      CHAT_MAX_CHARS: ${CHAT_MAX_CHARS:-1000}
+      CHAT_HISTORY_CHARS: ${CHAT_HISTORY_CHARS:-3000}
+      CHAT_REQUESTS_PER_MINUTE: ${CHAT_REQUESTS_PER_MINUTE:-8}
+      CHAT_MAX_ATTEMPTS: ${CHAT_MAX_ATTEMPTS:-3}
+      CHAT_MAX_PENDING: ${CHAT_MAX_PENDING:-2}
+      JOBS_MAX_PENDING: ${JOBS_MAX_PENDING:-8}
+      JOBS_REQUESTS_PER_MINUTE: ${JOBS_REQUESTS_PER_MINUTE:-12}
+      JOBS_MAX_ATTEMPTS: ${JOBS_MAX_ATTEMPTS:-3}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  worker:
+    build: ./backend
+    command: [python, -m, app.worker]
+    environment:
+      <<: *job-settings
+      DATABASE_URL: *database-url
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      - 127.0.0.1:8080:8080
+    restart: unless-stopped
+
+  test-db:
+    profiles: [test]
+    image: postgres:17.12-bookworm
+    environment:
+      POSTGRES_DB: reader_test
+      POSTGRES_USER: reader
+      POSTGRES_PASSWORD: reader-test-local
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U reader -d reader_test]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  backend-tests:
+    profiles: [test]
+    build:
+      context: ./backend
+      target: test
+    environment:
+      TEST_DATABASE_URL: postgresql://reader:reader-test-local@test-db:5432/reader_test
+    depends_on:
+      test-db:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

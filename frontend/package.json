@@ -1,0 +1,27 @@
+{
+  "name": "reader-foundation-ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preview": "vite preview --configLoader runner",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build --configLoader runner",
+    "test": "vitest run --configLoader runner"
+  },
+  "dependencies": {
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.2",
+    "@types/node": "20.19.34",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "4.7.0",
+    "happy-dom": "21.0.4",
+    "typescript": "5.8.3",
+    "vite": "6.4.6",
+    "vitest": "4.1.12"
+  }
+}

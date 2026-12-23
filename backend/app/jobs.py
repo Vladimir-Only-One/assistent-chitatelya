@@ -1,0 +1,175 @@
+from uuid import UUID, uuid4
+
+from psycopg.types.json import Jsonb
+
+from .contracts import NewJob
+from .db import Database, consume_request, lock_owner
+from .errors import Problem
+
+JOB_FIELDS = """j.id, j.type, j.status, j.attempts, j.max_attempts, j.progress,
+                j.error_code, j.created_at, j.updated_at, r.result"""
+
+
+def query_jobs(conn, owner: UUID, job_id: UUID | None = None):
+    base = f"""SELECT {JOB_FIELDS} FROM jobs j LEFT JOIN job_results r
+                  ON (r.owner_id, r.job_id) = (j.owner_id, j.id) WHERE j.owner_id = %s"""
+    if job_id is None:
+        return conn.execute(f"{base} ORDER BY j.created_at DESC, j.id", (owner,)).fetchall()
+    row = conn.execute(f"{base} AND j.id = %s", (owner, job_id)).fetchone()
+    if row is None:
+        raise Problem("not_found")
+    return row
+
+
+def list_jobs(db: Database, owner: UUID):
+    with db.connect() as conn:
+        return query_jobs(conn, owner)
+
+
+def get_job(db: Database, owner: UUID, job_id: UUID):
+    with db.connect() as conn:
+        return query_jobs(conn, owner, job_id)
+
+
+def job_capacity(conn, db: Database, owner: UUID) -> None:
+    row = conn.execute(
+        "SELECT count(*) AS pending FROM jobs WHERE owner_id = %s AND status IN ('queued', 'running')", (owner,),
+    ).fetchone()
+    if row["pending"] >= db.settings.jobs_max_pending:
+        raise Problem("local_limit")
+
+
+def create_job(db: Database, owner: UUID, fields: NewJob):
+    params = {"text": fields.text, "simulate_failure": fields.simulate_failure}
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        replay = conn.execute(
+            "SELECT id, type, params FROM jobs WHERE owner_id = %s AND request_key = %s", (owner, fields.request_key),
+        ).fetchone()
+        if replay:
+            if replay["params"] != params or replay["type"] != fields.type:
+                raise Problem("request_key_conflict")
+            return query_jobs(conn, owner, replay["id"])
+
+        consume_request(conn, owner, "jobs", db.settings.jobs_requests_per_minute)
+        job_capacity(conn, db, owner)
+        row = conn.execute(
+            """INSERT INTO jobs (owner_id, request_key, type, params, max_attempts)
+               VALUES (%s,%s,%s,%s,%s) RETURNING id""",
+            (owner, fields.request_key, fields.type, Jsonb(params), db.settings.jobs_max_attempts),
+        ).fetchone()
+        return query_jobs(conn, owner, row["id"])
+
+
+def retry_job(db: Database, owner: UUID, job_id: UUID):
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        job = query_jobs(conn, owner, job_id)
+        if job["status"] != "failed" or job["attempts"] >= job["max_attempts"]:
+            raise Problem("conflict")
+        job_capacity(conn, db, owner)
+        consume_request(conn, owner, "jobs", db.settings.jobs_requests_per_minute)
+        changed = conn.execute(
+            """UPDATE jobs SET status = 'queued', error_code = NULL, updated_at = clock_timestamp()
+               WHERE owner_id = %s AND id = %s AND status = 'failed' RETURNING id""", (owner, job_id),
+        ).fetchone()
+        if changed is None:
+            raise Problem("conflict")
+        return query_jobs(conn, owner, job_id)
+
+
+def cancel_job(db: Database, owner: UUID, job_id: UUID):
+    with db.connect() as conn:
+        changed = conn.execute(
+            """UPDATE jobs SET status = 'cancelled', lease_id = NULL, lease_expires_at = NULL,
+                   updated_at = clock_timestamp()
+               WHERE owner_id = %s AND id = %s AND status IN ('queued','running') RETURNING id""", (owner, job_id),
+        ).fetchone()
+        job = query_jobs(conn, owner, job_id)
+        if changed is None and job["status"] != "cancelled":
+            raise Problem("conflict")
+        return job
+
+
+def worker_available(conn, threshold_seconds: int) -> bool:
+    row = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM worker_heartbeats
+                          WHERE seen_at > clock_timestamp() - (%s * interval '1 second')) AS available""",
+        (threshold_seconds,),
+    ).fetchone()
+    return row["available"]
+
+
+def heartbeat(db: Database, worker_id: UUID) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            """INSERT INTO worker_heartbeats VALUES (%s, clock_timestamp())
+               ON CONFLICT (worker_id) DO UPDATE SET seen_at = clock_timestamp()""", (worker_id,),
+        )
+        conn.execute("DELETE FROM worker_heartbeats WHERE seen_at < clock_timestamp() - interval '1 day'")
+
+
+def claim_job(db: Database):
+    with db.connect() as conn:
+        conn.execute(
+            """UPDATE jobs SET status = 'failed', error_code = 'job_interrupted',
+                   lease_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+               WHERE id IN (SELECT id FROM jobs WHERE status = 'running' AND attempts >= max_attempts
+                   AND lease_expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED)""",
+        )
+        return conn.execute(
+            """WITH candidate AS (
+                   SELECT id, owner_id FROM jobs WHERE attempts < max_attempts AND (
+                       status = 'queued' OR (status = 'running' AND lease_expires_at <= clock_timestamp())
+                   ) ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+               )
+               UPDATE jobs j SET status = 'running', attempts = j.attempts + 1, lease_id = %s,
+                   lease_expires_at = clock_timestamp() + (%s * interval '1 second'), updated_at = clock_timestamp()
+               FROM candidate c WHERE (j.owner_id, j.id) = (c.owner_id, c.id)
+               RETURNING j.id, j.owner_id, j.params, j.lease_id, j.attempts, j.progress, j.checkpoint""",
+            (uuid4(), db.settings.job_lease_seconds),
+        ).fetchone()
+
+
+CURRENT_LEASE = """owner_id = %s AND id = %s AND lease_id = %s AND status = 'running'
+                   AND lease_expires_at > clock_timestamp()"""
+
+
+def lease_params(claim: dict) -> tuple:
+    return claim["owner_id"], claim["id"], claim["lease_id"]
+
+
+def save_step(db: Database, claim: dict, step: int, state: dict) -> bool:
+    with db.connect() as conn:
+        row = conn.execute(
+            f"""UPDATE jobs SET progress = %s, checkpoint = %s, updated_at = clock_timestamp(),
+                     lease_expires_at = clock_timestamp() + (%s * interval '1 second')
+                 WHERE {CURRENT_LEASE} AND progress = %s RETURNING id""",
+            (step, Jsonb(state), db.settings.job_lease_seconds, *lease_params(claim), step - 1),
+        ).fetchone()
+        return row is not None
+
+
+def publish(db: Database, claim: dict, result: dict) -> bool:
+    with db.connect() as conn:
+        row = conn.execute(
+            f"""UPDATE jobs SET status = 'succeeded', progress = 3, checkpoint = '{{}}',
+                     lease_id = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+                 WHERE {CURRENT_LEASE} AND progress = 2 RETURNING owner_id, id""", lease_params(claim),
+        ).fetchone()
+        if row is None:
+            return False
+        conn.execute(
+            "INSERT INTO job_results (owner_id, job_id, result) VALUES (%s,%s,%s)",
+            (row["owner_id"], row["id"], Jsonb(result)),
+        )
+        return True
+
+
+def fail_job(db: Database, claim: dict, code: str) -> None:
+    with db.connect() as conn:
+        conn.execute(
+            f"""UPDATE jobs SET status = 'failed', error_code = %s, lease_id = NULL,
+                     lease_expires_at = NULL, updated_at = clock_timestamp()
+                 WHERE {CURRENT_LEASE}""", (code, *lease_params(claim)),
+        )

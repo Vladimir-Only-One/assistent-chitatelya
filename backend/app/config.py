@@ -1,0 +1,51 @@
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore")
+
+    database_url: SecretStr = SecretStr("postgresql://reader:reader-local@127.0.0.1:5432/reader")
+    app_origin: str = "http://127.0.0.1:8080"
+    openai_api_key: SecretStr = SecretStr("")
+    openai_model: str = ""
+    openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
+    openai_max_output_tokens: int = Field(default=512, ge=16, le=2048)
+    chat_max_chars: int = Field(default=1000, ge=100, le=2000)
+    chat_history_chars: int = Field(default=3000, ge=0, le=10000)
+    chat_requests_per_minute: int = Field(default=8, ge=1, le=60)
+    chat_max_attempts: int = Field(default=3, ge=1, le=5)
+    chat_max_pending: int = Field(default=2, ge=1, le=8)
+    jobs_max_pending: int = Field(default=8, ge=1, le=50)
+    jobs_requests_per_minute: int = Field(default=12, ge=1, le=60)
+    jobs_max_attempts: int = Field(default=3, ge=2, le=5)
+    job_lease_seconds: int = Field(default=12, ge=3, le=120)
+    worker_poll_seconds: float = Field(default=1, ge=0.1, le=5)
+    worker_stale_seconds: int = Field(default=6, ge=2, le=120)
+    demo_step_seconds: float = Field(default=2, ge=0, le=10)
+
+    @model_validator(mode="after")
+    def check_runtime_limits(self):
+        origin = urlsplit(self.app_origin)
+        if (
+            origin.scheme != "http"
+            or origin.hostname != "127.0.0.1"
+            or self.app_origin != f"http://{origin.netloc}"
+            or origin.username is not None
+        ):
+            raise ValueError("APP_ORIGIN must be an HTTP loopback origin on 127.0.0.1")
+        if self.job_lease_seconds <= self.demo_step_seconds + self.worker_poll_seconds:
+            raise ValueError("Job lease must exceed step delay plus poll delay")
+        if self.worker_stale_seconds <= max(self.demo_step_seconds, self.worker_poll_seconds):
+            raise ValueError("Worker heartbeat threshold must exceed step and poll delays")
+        return self
+
+    @property
+    def llm_configured(self) -> bool:
+        return bool(self.openai_api_key.get_secret_value().strip() and self.openai_model.strip())
+
+    @property
+    def llm_pending_seconds(self) -> int:
+        return self.openai_timeout_seconds * 4 + 15

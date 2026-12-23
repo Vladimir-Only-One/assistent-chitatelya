@@ -1,0 +1,149 @@
+from collections.abc import Callable
+from uuid import UUID
+
+import psycopg
+from fastapi import Depends, FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
+from starlette.responses import JSONResponse
+
+from . import dialogs, jobs
+from .config import Settings
+from .contracts import Dialog, History, Job, NewDialog, NewJob, Operation, Profile, SendMessage
+from .db import Database, schema_ready
+from .errors import Problem, problem_response
+from .llm import LLM, OpenAIResponses
+from .security import LocalRequests
+
+
+def get_database(request: Request) -> Database:
+    return request.app.state.db
+
+
+def get_llm(request: Request) -> LLM:
+    return request.app.state.llm
+
+
+def local_profile(db: Database = Depends(get_database)):
+    with db.connect() as conn:
+        profile = conn.execute(
+            "SELECT id, username, created_at FROM users WHERE username = 'local-test'",
+        ).fetchone()
+    if profile is None:
+        raise Problem("profile_unavailable")
+    return profile
+
+
+def owner_id(profile: dict = Depends(local_profile)) -> UUID:
+    return profile["id"]
+
+
+def create_app(settings: Settings | None = None, provider: LLM | None = None) -> FastAPI:
+    settings = settings or Settings()
+    app = FastAPI(title="Ассистент читателя", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.db = Database(settings)
+    app.state.llm = provider if provider is not None else OpenAIResponses(settings)
+    app.add_middleware(LocalRequests, origin=settings.app_origin)
+
+    def handle_problem(code: str) -> Callable:
+        async def handler(request: Request, _error: Exception):
+            return problem_response(code, request.state.correlation_id)
+        return handler
+
+    @app.exception_handler(Problem)
+    async def application_error(request: Request, error: Problem):
+        return problem_response(error.code, request.state.correlation_id)
+
+    @app.exception_handler(HTTPException)
+    async def http_error(request: Request, error: HTTPException):
+        if error.status_code == 405:
+            return JSONResponse(
+                {"error": {"code": "method_not_allowed", "message": "Метод недоступен.",
+                           "correlation_id": str(request.state.correlation_id)}}, status_code=405,
+                headers=error.headers,
+            )
+        return problem_response("not_found" if error.status_code == 404 else "invalid_request", request.state.correlation_id)
+
+    app.add_exception_handler(RequestValidationError, handle_problem("invalid_request"))
+    app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/api/ready")
+    def ready(db: Database = Depends(get_database)):
+        database, schema, worker = False, False, False
+        try:
+            with db.connect() as conn:
+                database = True
+                schema = schema_ready(conn)
+                if schema:
+                    worker = jobs.worker_available(conn, settings.worker_stale_seconds)
+        except psycopg.OperationalError:
+            database, schema, worker = False, False, False
+        except psycopg.Error:
+            schema, worker = False, False
+        return JSONResponse(
+            {"ready": database and schema, "database": database, "schema": schema,
+             "worker": worker, "llm_configured": settings.llm_configured},
+            status_code=200 if database and schema else 503,
+        )
+
+    @app.get("/api/profile", response_model=Profile)
+    def profile(current: dict = Depends(local_profile)):
+        return current
+
+    @app.get("/api/dialogs", response_model=list[Dialog])
+    def list_dialogs(owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return dialogs.list_dialogs(db, owner)
+
+    @app.post("/api/dialogs", response_model=Dialog, status_code=201)
+    def create_dialog(fields: NewDialog, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return dialogs.create_dialog(db, owner, fields.title)
+
+    @app.get("/api/dialogs/{dialog_id}/messages", response_model=History)
+    def get_history(dialog_id: UUID, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return dialogs.read_history(db, owner, dialog_id)
+
+    @app.post("/api/dialogs/{dialog_id}/messages", response_model=History)
+    def send_message(
+        dialog_id: UUID, fields: SendMessage, request: Request, response: Response,
+        owner: UUID = Depends(owner_id), db: Database = Depends(get_database), llm: LLM = Depends(get_llm),
+    ):
+        operation, history = dialogs.send_message(db, llm, owner, dialog_id, fields, request.state.correlation_id)
+        if operation["status"] == "failed":
+            return problem_response(
+                operation["error_code"], request.state.correlation_id,
+                operation=Operation.model_validate(operation).model_dump(mode="json"),
+            )
+        if operation["status"] == "pending":
+            response.status_code = 202
+        return history
+
+    @app.delete("/api/dialogs/{dialog_id}", status_code=204)
+    def delete_dialog(dialog_id: UUID, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        dialogs.delete_dialog(db, owner, dialog_id)
+        return Response(status_code=204)
+
+    @app.post("/api/jobs", response_model=Job, status_code=202)
+    def create_job(fields: NewJob, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return jobs.create_job(db, owner, fields)
+
+    @app.get("/api/jobs", response_model=list[Job])
+    def list_jobs(owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return jobs.list_jobs(db, owner)
+
+    @app.get("/api/jobs/{job_id}", response_model=Job)
+    def get_job(job_id: UUID, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return jobs.get_job(db, owner, job_id)
+
+    @app.post("/api/jobs/{job_id}/retry", response_model=Job)
+    def retry_job(job_id: UUID, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return jobs.retry_job(db, owner, job_id)
+
+    @app.post("/api/jobs/{job_id}/cancel", response_model=Job)
+    def cancel_job(job_id: UUID, owner: UUID = Depends(owner_id), db: Database = Depends(get_database)):
+        return jobs.cancel_job(db, owner, job_id)
+
+    return app
