@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { api, type Readiness } from './api'
 import { Chat } from './Chat'
 import { Jobs } from './Jobs'
+import { Interests } from './interests/Interests'
 
-type Tab = 'chat' | 'jobs'
+type Tab = 'chat' | 'jobs' | 'interests'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -43,10 +44,13 @@ export function App() {
           </>}
         </section>
         <nav className="tabs" aria-label="Разделы">
+          <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
-        {tab === 'chat' ? <Chat llmConfigured={status?.llm_configured} /> : <Jobs workerAvailable={status?.worker} />}
+        {tab === 'interests' && <Interests />}
+        {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
+        {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>
     </div>
   )

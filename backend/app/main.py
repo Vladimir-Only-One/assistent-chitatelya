@@ -11,31 +11,15 @@ from . import dialogs, jobs
 from .config import Settings
 from .contracts import Dialog, History, Job, NewDialog, NewJob, Operation, Profile, SendMessage
 from .db import Database, schema_ready
+from .dependencies import get_database, local_profile, owner_id
 from .errors import Problem, problem_response
+from .interests_api import router as interests_router
 from .llm import LLM, OpenAIResponses
 from .security import LocalRequests
 
 
-def get_database(request: Request) -> Database:
-    return request.app.state.db
-
-
 def get_llm(request: Request) -> LLM:
     return request.app.state.llm
-
-
-def local_profile(db: Database = Depends(get_database)):
-    with db.connect() as conn:
-        profile = conn.execute(
-            "SELECT id, username, created_at FROM users WHERE username = 'local-test'",
-        ).fetchone()
-    if profile is None:
-        raise Problem("profile_unavailable")
-    return profile
-
-
-def owner_id(profile: dict = Depends(local_profile)) -> UUID:
-    return profile["id"]
 
 
 def create_app(settings: Settings | None = None, provider: LLM | None = None) -> FastAPI:
@@ -52,7 +36,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None) ->
 
     @app.exception_handler(Problem)
     async def application_error(request: Request, error: Problem):
-        return problem_response(error.code, request.state.correlation_id)
+        return problem_response(error.code, request.state.correlation_id, **error.details)
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, error: HTTPException):
@@ -66,6 +50,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None) ->
 
     app.add_exception_handler(RequestValidationError, handle_problem("invalid_request"))
     app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
+    app.include_router(interests_router)
 
     @app.get("/api/health")
     def health():

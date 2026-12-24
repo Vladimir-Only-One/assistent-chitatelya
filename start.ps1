@@ -10,6 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
 . (Join-Path $PSScriptRoot 'scripts/local-runtime.ps1')
 
 $lock = Lock-LocalRuntime
@@ -115,9 +116,35 @@ try {
     }
 
     if ('postgres' -notin $active) {
-        Start-ManagedProcess -Name postgres -Program (Join-Path $PostgresBin 'postgres.exe') `
-            -Arguments "-D . -h 127.0.0.1 -p $DatabasePort" -Directory $DataDirectory -Environment $privateEnvironment -State $state
-        $started.Add('postgres')
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            # On Windows pg_ctl creates a restricted token for the PostgreSQL server.
+            $pidFile = Join-Path $DataDirectory 'postmaster.pid'
+            $launchTime = [DateTime]::UtcNow
+            $postgresLog = Join-Path $LogRoot 'postgres.err.log'
+            $arguments = '-D "{0}" -l "{1}" -o "-h 127.0.0.1 -p {2}" -w -t 25 start' -f $DataDirectory.TrimEnd('\'), $postgresLog, $DatabasePort
+            $controller = Start-Process -FilePath (Join-Path $PostgresBin 'pg_ctl.exe') -ArgumentList $arguments `
+                -Environment $privateEnvironment -WindowStyle Hidden -PassThru `
+                -RedirectStandardOutput (Join-Path $LogRoot 'pg-ctl.out.log') `
+                -RedirectStandardError (Join-Path $LogRoot 'pg-ctl.err.log')
+            $controllerExited = $controller.WaitForExit(30000)
+            if (Test-Path -LiteralPath $pidFile -PathType Leaf) {
+                $postmasterId = [int](Get-Content -LiteralPath $pidFile -TotalCount 1)
+                $server = Get-Process -Id $postmasterId -ErrorAction SilentlyContinue
+                if ($server -and $server.ProcessName -eq 'postgres' -and $server.StartTime.ToUniversalTime() -ge $launchTime) {
+                    Save-ManagedProcess -Name postgres -Process $server -State $state
+                    $started.Add('postgres')
+                }
+            }
+            if (-not $controllerExited -or $controller.ExitCode -ne 0 -or 'postgres' -notin $started) {
+                throw 'Не удалось запустить PostgreSQL через pg_ctl. См. .local/runtime/logs/postgres.err.log.'
+            }
+        } else {
+            Start-ManagedProcess -Name postgres -Program (Join-Path $PostgresBin 'postgres.exe') `
+                -Arguments "-D . -h 127.0.0.1 -p $DatabasePort" -Directory $DataDirectory -Environment $privateEnvironment -State $state
+            $started.Add('postgres')
+        }
     }
     Wait-LocalReady -Name postgres -State $state -Probe {
         & (Join-Path $PostgresBin 'pg_isready.exe') -h 127.0.0.1 -p $DatabasePort -q 2>$null

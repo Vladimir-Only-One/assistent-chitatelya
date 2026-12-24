@@ -32,7 +32,7 @@ h2 { font-size: 1.15rem; line-height: 1.25; }
 .status i { width: .5rem; height: .5rem; border-radius: 50%; background: #9c692e; }
 .status.good i { background: #328356; }
 .status strong { font-weight: 600; }
-.tabs { display: flex; gap: 16px; margin: 17px 0; border-bottom: 1px solid var(--border); }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 17px 0; border-bottom: 1px solid var(--border); }
 .tabs button { color: var(--muted); border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 9px 3px; text-align: left; font-weight: 650; }
 .tabs button[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
 .workspace { display: grid; align-items: start; gap: 18px; }
@@ -81,5 +81,5 @@ textarea { display: block; width: 100%; min-width: 0; resize: vertical; padding:
   .app-shell { padding: 20px 14px 36px; }
   .workspace { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .panel, .dialog-list { padding: 14px; }
-  .tabs { gap: 12px; }
+  .tabs { gap: 0 12px; }
 }

@@ -1,0 +1,34 @@
+.interests-workspace { grid-template-columns: minmax(200px, 310px) minmax(0, 1fr); }
+.interests-main { display: grid; gap: 12px; min-width: 0; }
+.interests-list { gap: 9px; }
+.interests-list input, .interest-editor input, .interest-editor select {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #b6c1b6; border-radius: 8px;
+  background: #fff; color: inherit; font: inherit;
+}
+.interest-editor select:focus-visible { outline: 2px solid #267749; outline-offset: 3px; }
+.interest-topics { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; max-height: 60vh; overflow-y: auto; }
+.interest-topics li { padding-inline-start: calc(var(--topic-depth) * 11px + 3px); padding-top: 3px; padding-bottom: 3px; }
+.interest-topics button { width: 100%; min-width: 0; }
+.interest-editor h2 { overflow-wrap: anywhere; }
+.interest-fields { border: 0; min-width: 0; padding: 0; margin: 0; }
+.interest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.interest-details { border-top: 1px solid var(--border); padding-top: 11px; }
+.interest-details > summary { cursor: pointer; color: var(--accent); font-weight: 650; width: fit-content; }
+.interest-structure, .interest-history { margin-top: 10px; }
+.interest-history { display: grid; gap: 9px; }
+.interest-change { border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
+.interest-change-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.interest-change-values h3 { margin: 0 0 3px; color: var(--muted); font-size: .82rem; }
+.interest-change-values p { font-size: .9rem; }
+.interest-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.interest-saved { background: var(--accent-soft); color: var(--accent); border-radius: 6px; padding: 8px 10px; }
+.interest-conflict { display: grid; gap: 7px; overflow-wrap: anywhere; }
+
+@media (max-width: 650px) {
+  .interests-workspace { grid-template-columns: minmax(0, 1fr); }
+  .interest-topics { max-height: 12rem; }
+}
+
+@media (max-width: 380px) {
+  .interest-change-values { grid-template-columns: minmax(0, 1fr); }
+}

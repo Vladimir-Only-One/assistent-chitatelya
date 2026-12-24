@@ -35,6 +35,11 @@ function Get-ManagedProcess($Entry) {
     }
 }
 
+function Save-ManagedProcess([string]$Name, [System.Diagnostics.Process]$Process, [hashtable]$State) {
+    $State.processes[$Name] = @{ pid = $Process.Id; started = $Process.StartTime.ToUniversalTime().Ticks.ToString() }
+    Save-LocalRuntime $State
+}
+
 function Start-ManagedProcess {
     param([string]$Name, [string]$Program, [string]$Arguments, [string]$Directory,
           [hashtable]$Environment, [hashtable]$State)
@@ -42,8 +47,7 @@ function Start-ManagedProcess {
         -Environment $Environment -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $LogRoot "$Name.out.log") `
         -RedirectStandardError (Join-Path $LogRoot "$Name.err.log")
-    $State.processes[$Name] = @{ pid = $process.Id; started = $process.StartTime.ToUniversalTime().Ticks.ToString() }
-    Save-LocalRuntime $State
+    Save-ManagedProcess -Name $Name -Process $process -State $State
 }
 
 function Stop-ManagedProcess([string]$Name, [hashtable]$State) {

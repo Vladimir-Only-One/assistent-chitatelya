@@ -58,7 +58,8 @@ export interface Job {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number, readonly code?: string, readonly operation?: Operation) {
+  constructor(message: string, readonly status: number, readonly code?: string, readonly operation?: Operation,
+              readonly topicId?: string) {
     super(message)
   }
 }
@@ -73,7 +74,8 @@ export async function api<T>(path: string, options: { method?: string; body?: ob
   if (response.status === 204) return undefined as T
   const payload = await response.json().catch(() => undefined)
   if (!response.ok && !(options.acceptUnavailable && response.status === 503 && typeof payload?.database === 'boolean')) {
-    throw new ApiError(payload?.error?.message ?? 'Сервер не ответил на запрос.', response.status, payload?.error?.code, payload?.error?.operation)
+    throw new ApiError(payload?.error?.message ?? 'Сервер не ответил на запрос.', response.status, payload?.error?.code,
+      payload?.error?.operation, payload?.error?.topic_id)
   }
   if (payload === undefined) throw new ApiError('Сервер вернул непонятный ответ.', response.status)
   return payload as T
