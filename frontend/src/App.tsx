@@ -3,8 +3,9 @@ import { api, type Readiness } from './api'
 import { Chat } from './Chat'
 import { Jobs } from './Jobs'
 import { Interests } from './interests/Interests'
+import { Portrait } from './portrait/Portrait'
 
-type Tab = 'chat' | 'jobs' | 'interests'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -45,10 +46,12 @@ export function App() {
         </section>
         <nav className="tabs" aria-label="Разделы">
           <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
+          <button aria-pressed={tab === 'portrait'} onClick={() => setTab('portrait')}>Мой портрет</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
         {tab === 'interests' && <Interests />}
+        {tab === 'portrait' && <Portrait />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>

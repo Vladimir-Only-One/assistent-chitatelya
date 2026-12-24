@@ -15,6 +15,7 @@ from .dependencies import get_database, local_profile, owner_id
 from .errors import Problem, problem_response
 from .interests_api import router as interests_router
 from .llm import LLM, OpenAIResponses
+from .portrait_api import router as portrait_router
 from .security import LocalRequests
 
 
@@ -51,6 +52,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None) ->
     app.add_exception_handler(RequestValidationError, handle_problem("invalid_request"))
     app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
     app.include_router(interests_router)
+    app.include_router(portrait_router)
 
     @app.get("/api/health")
     def health():

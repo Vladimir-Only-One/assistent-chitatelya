@@ -1,0 +1,34 @@
+.portrait-workspace { grid-template-columns: minmax(205px, 310px) minmax(0, 1fr); }
+.portrait-list { gap: 10px; }
+.portrait-panel h3 { margin: 0; font-size: 1rem; }
+.portrait-list label:not(.checkbox), .portrait-panel label { display: grid; gap: 4px; font-size: .92rem; font-weight: 600; }
+.portrait-workspace input:not([type='checkbox']), .portrait-workspace select {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #b6c1b6; border-radius: 8px;
+  background: #fff; color: inherit; font: inherit;
+}
+.portrait-workspace select:focus-visible { outline: 2px solid #267749; outline-offset: 3px; }
+.portrait-results, .portrait-links { display: grid; gap: 7px; padding: 0; margin: 0; list-style: none; }
+.portrait-results { max-height: 53vh; overflow-y: auto; padding: 3px; }
+.portrait-results button, .portrait-links .dialog-link { width: 100%; min-width: 0; }
+.portrait-links li { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
+.portrait-links .dialog-link { flex: 1 1 185px; }
+.portrait-fields { padding: 0; border: 0; margin: 0; min-width: 0; }
+.portrait-values, .portrait-section, .portrait-form-sources, .portrait-latest { display: grid; gap: 7px; min-width: 0; }
+.portrait-section { border-top: 1px solid var(--border); padding-top: 10px; }
+.portrait-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.portrait-source { border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+.portrait-form-sources .portrait-source { display: grid; gap: 8px; }
+.portrait-source summary { cursor: pointer; color: var(--accent); margin-bottom: 4px; }
+.portrait-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.portrait-flag { width: fit-content; padding: 2px 8px; border-radius: 8px; background: #faf3e6; color: #644715; font-size: .85rem; }
+.portrait-flag.confirmed { background: var(--accent-soft); color: var(--accent); }
+.portrait-flag.rejected { background: #fdf2f0; color: var(--danger); }
+
+@media (max-width: 650px) {
+  .portrait-workspace { grid-template-columns: minmax(0, 1fr); }
+  .portrait-results { max-height: 13rem; }
+}
+
+@media (max-width: 440px) {
+  .portrait-form-grid { grid-template-columns: minmax(0, 1fr); }
+}
