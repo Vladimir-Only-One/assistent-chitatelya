@@ -1,4 +1,5 @@
 from urllib.parse import urlsplit
+from typing import Literal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,7 @@ class Settings(BaseSettings):
     openai_model: str = ""
     openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
     openai_max_output_tokens: int = Field(default=512, ge=16, le=2048)
+    interview_provider: Literal["fixture", "openai"] = "fixture"
     chat_max_chars: int = Field(default=1000, ge=100, le=2000)
     chat_history_chars: int = Field(default=3000, ge=0, le=10000)
     chat_requests_per_minute: int = Field(default=8, ge=1, le=60)

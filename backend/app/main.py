@@ -1,4 +1,6 @@
 from collections.abc import Callable
+from contextlib import asynccontextmanager
+import asyncio
 from uuid import UUID
 
 import psycopg
@@ -14,6 +16,9 @@ from .db import Database, schema_ready
 from .dependencies import get_database, local_profile, owner_id
 from .errors import Problem, problem_response
 from .interests_api import router as interests_router
+from .interview_api import router as interview_router
+from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
+from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
 from .portrait_api import router as portrait_router
 from .security import LocalRequests
@@ -23,11 +28,36 @@ def get_llm(request: Request) -> LLM:
     return request.app.state.llm
 
 
-def create_app(settings: Settings | None = None, provider: LLM | None = None) -> FastAPI:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    sessions = app.state.private_interviews
+
+    async def expire():
+        while True:
+            await asyncio.sleep(30)
+            with sessions.lock:
+                sessions.sweep()
+
+    timer = asyncio.create_task(expire())
+    try:
+        yield
+    finally:
+        timer.cancel()
+        await asyncio.gather(timer, return_exceptions=True)
+        with sessions.lock:
+            sessions.sessions.clear()
+            sessions.budgets.clear()
+
+
+def create_app(settings: Settings | None = None, provider: LLM | None = None,
+               interview_provider: InterviewModel | None = None) -> FastAPI:
     settings = settings or Settings()
-    app = FastAPI(title="Ассистент читателя", docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="Ассистент читателя", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db = Database(settings)
     app.state.llm = provider if provider is not None else OpenAIResponses(settings)
+    app.state.interview_model = (interview_provider if interview_provider is not None else
+        OpenAIInterview(OpenAIResponses(settings)) if settings.interview_provider == "openai" else FixtureInterview())
+    app.state.private_interviews = PrivateSessions()
     app.add_middleware(LocalRequests, origin=settings.app_origin)
 
     def handle_problem(code: str) -> Callable:
@@ -53,6 +83,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None) ->
     app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
     app.include_router(interests_router)
     app.include_router(portrait_router)
+    app.include_router(interview_router)
 
     @app.get("/api/health")
     def health():

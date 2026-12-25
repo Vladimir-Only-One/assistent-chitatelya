@@ -1,0 +1,33 @@
+.interview-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 1fr) minmax(0, 3fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.interview-layout > aside, .interview-thread, .interview-candidate {
+  padding: 1rem;
+  border: 1px solid #d5dadf;
+  border-radius: .65rem;
+}
+
+.interview-form { display: grid; gap: .75rem; }
+.interview-form p, .interview-messages p, .interview-candidate p { margin: .35rem 0; overflow-wrap: anywhere; }
+.interview-form label { display: block; min-width: 0; }
+.interview-form textarea, .interview-form select, .interview-form input:not([type="checkbox"]) {
+  display: block; width: 100%; margin-top: .35rem; padding: .5rem; font: inherit;
+}
+.interview-form textarea { min-height: 5rem; }
+.interview-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem; }
+.interview-sessions, .interview-messages { display: grid; gap: .5rem; list-style: none; padding: 0; }
+.interview-sessions button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.interview-messages li { padding: .7rem; border-radius: .5rem; background: #f0f3f5; }
+.interview-messages .user { background: #e4efed; margin-left: min(2rem, 8%); }
+.interview-messages p, .interview-candidate blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.interview-candidate { margin-top: .65rem; }
+.interview-candidate blockquote { margin: .5rem 0; border-left: 3px solid #617986; padding: .25rem .65rem; }
+.interviews [role="alert"] { color: #962e2b; }
+
+@media (max-width: 760px) {
+  .interview-layout { grid-template-columns: minmax(0, 1fr); }
+}

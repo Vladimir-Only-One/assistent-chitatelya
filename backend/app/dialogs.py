@@ -10,6 +10,8 @@ from .llm import Completion, LLM, Turn
 DIALOG_FIELDS = "id, title, created_at, updated_at"
 OP_FIELDS = """id, message_id, retry_of, correlation_id, model, status, error_code,
                input_tokens, output_tokens, total_tokens, duration_ms, created_at"""
+# Historical migration checks also open technical dialogs before purpose exists.
+TECHNICAL = "(to_jsonb(d)->>'purpose') IS DISTINCT FROM 'interview'"
 
 
 @dataclass(frozen=True)
@@ -22,7 +24,7 @@ class Generation:
 def get_dialog(conn, owner: UUID, dialog_id: UUID, *, lock: bool = False):
     suffix = " FOR UPDATE" if lock else ""
     row = conn.execute(
-        f"SELECT {DIALOG_FIELDS} FROM dialogs WHERE owner_id = %s AND id = %s{suffix}",
+        f"SELECT {DIALOG_FIELDS} FROM dialogs d WHERE owner_id = %s AND id = %s AND {TECHNICAL}{suffix}",
         (owner, dialog_id),
     ).fetchone()
     if row is None:
@@ -33,7 +35,7 @@ def get_dialog(conn, owner: UUID, dialog_id: UUID, *, lock: bool = False):
 def list_dialogs(db: Database, owner: UUID):
     with db.connect() as conn:
         return conn.execute(
-            f"SELECT {DIALOG_FIELDS} FROM dialogs WHERE owner_id = %s ORDER BY updated_at DESC, id", (owner,),
+            f"SELECT {DIALOG_FIELDS} FROM dialogs d WHERE owner_id = %s AND {TECHNICAL} ORDER BY updated_at DESC, id", (owner,),
         ).fetchall()
 
 
@@ -47,7 +49,7 @@ def create_dialog(db: Database, owner: UUID, title: str):
 
 def delete_dialog(db: Database, owner: UUID, dialog_id: UUID) -> None:
     with db.connect() as conn:
-        deleted = conn.execute("DELETE FROM dialogs WHERE owner_id = %s AND id = %s", (owner, dialog_id))
+        deleted = conn.execute(f"DELETE FROM dialogs d WHERE owner_id = %s AND id = %s AND {TECHNICAL}", (owner, dialog_id))
         if not deleted.rowcount:
             raise Problem("not_found")
 

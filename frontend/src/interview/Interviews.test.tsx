@@ -1,0 +1,131 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Candidates } from './Candidates'
+import { Interviews } from './Interviews'
+import type { Candidate, Session } from './types'
+
+const session: Session = {
+  id: 'test-interview', mode: 'interview', use_portrait: true, goal: null, status: 'active', version: 1,
+  opening: 'С чего начнём?', updated_at: '2026-12-25T10:00:00Z', pending_permission: null, current_topic: null,
+}
+const settings = { provider: 'fixture', max_chars: 1000, max_attempts: 3 }
+
+function response(data: unknown, status = 200) {
+  return new Response(status === 204 ? null : JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+function connect(handler: (path: string, method: string, body: Record<string, unknown> | null) => Response) {
+  const mocked = vi.fn(async (path: string, init?: RequestInit) => handler(
+    path, init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : null,
+  ))
+  vi.stubGlobal('fetch', mocked)
+  return mocked
+}
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('требует подтвердить режим, выключает портрет по умолчанию в свободном режиме и закрывает приватный', async () => {
+  const submitted: unknown[] = []
+  const fetch = connect((path, method, body) => {
+    if (path.endsWith('/settings')) return response(settings)
+    if (method === 'POST') {
+      submitted.push(body)
+      return response({ session: { ...session, mode: body?.mode, use_portrait: body?.use_portrait }, messages: [], operations: [] }, 201)
+    }
+    return method === 'DELETE' ? response(null, 204) : response([])
+  })
+  render(<Interviews />)
+  await screen.findByText(/Локальный тестовый собеседник/)
+  const mode = screen.getByLabelText('Режим')
+  const begin = screen.getByRole('button', { name: 'Начать беседу' }) as HTMLButtonElement
+  expect(begin.disabled).toBe(true)
+  fireEvent.change(mode, { target: { value: 'free' } })
+  expect((screen.getByLabelText('Использовать подходящие элементы портрета') as HTMLInputElement).checked).toBe(false)
+  fireEvent.change(mode, { target: { value: 'private' } })
+  expect(screen.queryByLabelText('Использовать подходящие элементы портрета')).toBeNull()
+  expect(screen.getByText(/Удаление в приложении/)).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('Я ознакомился с условиями режима'))
+  fireEvent.click(begin)
+  fireEvent.click(await screen.findByRole('button', { name: 'Завершить приватную беседу' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+  expect(await screen.findByText('Приватная беседа завершена.')).toBeTruthy()
+  expect(submitted).toEqual([{ mode: 'private', goal: '', use_portrait: false, acknowledged: true }])
+  expect(fetch.mock.calls.some(([path, args]) => path.endsWith('?private_session=true') && args?.method === 'DELETE')).toBe(true)
+})
+
+it('сохраняет черновик при ошибке, повторяет исходную реплику и ждёт выбора темы', async () => {
+  const text = 'Вымышленная реплика'
+  const bodies: Record<string, unknown>[] = []
+  const messages = [{ id: 'user-test', role: 'user', content: text }]
+  const failed = { id: 'op-test', status: 'failed', message_id: 'user-test', error_code: 'llm_network' }
+  connect((path, method, body) => {
+    if (path.endsWith('/settings')) return response(settings)
+    if (path.endsWith('/candidates') || (path === '/api/interviews' && method === 'GET')) return response([])
+    if (path.endsWith('/topic')) return response({ session: { ...session, version: 3 }, messages, operations: [] })
+    if (path.endsWith('/messages')) {
+      bodies.push(body!)
+      if (bodies.length === 1) return response({ error: { code: 'llm_network', message: 'Сеть временно недоступна.' } }, 502)
+      return response({ session: { ...session, version: 2, pending_permission: { label: 'Две темы', sensitive: false } },
+        messages, operations: [failed, { ...failed, id: 'success', status: 'succeeded', request_key: body?.request_key }] })
+    }
+    if (path === '/api/interviews') return response({ session, messages: [], operations: [] }, 201)
+    return response({ session, messages, operations: [{ ...failed, request_key: bodies[0]?.request_key }] })
+  })
+  render(<Interviews />)
+  await screen.findByText(/Локальный тестовый собеседник/)
+  fireEvent.click(screen.getByLabelText('Я ознакомился с условиями режима'))
+  fireEvent.click(screen.getByRole('button', { name: 'Начать беседу' }))
+  const draft = await screen.findByLabelText('Ваша реплика') as HTMLTextAreaElement
+  fireEvent.change(draft, { target: { value: text } })
+  fireEvent.click(screen.getByRole('button', { name: 'Отправить' }))
+  expect(await screen.findByText('Сеть временно недоступна.')).toBeTruthy()
+  expect(draft.value).toBe(text)
+  fireEvent.click(await screen.findByRole('button', { name: 'Повторить запрос' }))
+  const decline = await screen.findByRole('button', { name: 'Отказаться от темы' })
+  expect((screen.getByRole('button', { name: 'Отправить' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(draft.value).toBe('')
+  expect(bodies[1]).toEqual({ request_key: expect.any(String), retry_of: 'op-test' })
+  fireEvent.click(decline)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Отказаться от темы' })).toBeNull())
+})
+
+it('показывает исходную реплику и сохраняет правку при конфликте до явного принятия', async () => {
+  const candidate: Candidate = {
+    id: 'candidate-test', version: 1, status: 'pending', evidence: [{ id: 'source', content: 'Вымышленное основание' }],
+    proposal: { content: 'Предложение', kind: 'belief', origin: 'hypothesis', conditions: null,
+      valid_from: null, valid_until: null, clarification: null, target_id: 'target-test', target_version: 1 },
+  }
+  let version = 1
+  const sent: unknown[] = []
+  connect((path, method, body) => {
+    if (path.endsWith('/candidates')) return response([candidate])
+    if (method === 'POST') {
+      sent.push(body)
+      if (sent.length === 1) {
+        version = 2
+        return response({ error: { code: 'interview_source_conflict', message: 'Элемент портрета изменился.' } }, 409)
+      }
+      return response({ ...candidate, status: 'accepted', version: 2 })
+    }
+    return response({ id: 'target-test', version, kind: 'belief', origin: 'direct_statement', content: 'Предыдущая позиция' })
+  })
+  render(<Candidates sessionId="test-interview" revision={1} />)
+  expect(await screen.findByText('Вымышленное основание')).toBeTruthy()
+  expect((screen.getByRole('button', { name: 'Принять' }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Изменить' }))
+  const draft = screen.getByLabelText('Формулировка') as HTMLTextAreaElement
+  fireEvent.change(draft, { target: { value: 'Вымышленная правка' } })
+  expect(sent).toHaveLength(0)
+  const comparison = screen.getByRole('button', { name: /Показать текущий элемент/ })
+  fireEvent.click(comparison)
+  await screen.findByText(/Текущая версия 1/)
+  const accept = screen.getByRole('button', { name: 'Принять с правками' })
+  fireEvent.click(accept)
+  await screen.findByText('Элемент портрета изменился.')
+  expect(draft.value).toBe('Вымышленная правка')
+  fireEvent.click(comparison)
+  fireEvent.click(await screen.findByRole('button', { name: 'Уточнить эту версию' }))
+  fireEvent.click(accept)
+  expect(await screen.findByText('Принято в портрет')).toBeTruthy()
+  expect(sent[1]).toMatchObject({ version: 1, decision: 'accept', target_version: 2, content: 'Вымышленная правка' })
+})

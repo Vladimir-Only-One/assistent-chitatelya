@@ -35,7 +35,11 @@ def get_topic(conn, owner: UUID, topic_id: UUID):
 
 def list_topics(db: Database, owner: UUID):
     with db.connect() as conn:
-        return conn.execute(f"{TOPIC_QUERY} ORDER BY t.name_key, t.id", (owner, owner, owner)).fetchall()
+        return topics_for_owner(conn, owner)
+
+
+def topics_for_owner(conn, owner: UUID):
+    return conn.execute(f"{TOPIC_QUERY} ORDER BY t.name_key, t.id", (owner, owner, owner)).fetchall()
 
 
 def history(db: Database, owner: UUID, topic_id: UUID):

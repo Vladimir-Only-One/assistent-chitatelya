@@ -65,7 +65,7 @@ export interface Snapshot extends Fields {
 export interface Change {
   version: number
   actor_id: string
-  action: 'created' | 'edited' | 'reviewed' | 'link_added' | 'link_removed' | 'related_deleted'
+  action: 'created' | 'edited' | 'reviewed' | 'link_added' | 'link_removed' | 'related_deleted' | 'interview_source_removed'
   reason: string | null
   previous: Snapshot | null
   current: Snapshot

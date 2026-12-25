@@ -7,6 +7,7 @@ import { actualityLabels, type Change, confirmationLabels, type Fields, kindLabe
 const actionLabels = {
   created: 'Элемент добавлен', edited: 'Элемент изменён', reviewed: 'Гипотеза рассмотрена',
   link_added: 'Связь добавлена', link_removed: 'Связь удалена', related_deleted: 'Связанный элемент удалён',
+  interview_source_removed: 'Удалён источник из интервью',
 }
 
 export function SourceValue({ source }: { source: Source }) {

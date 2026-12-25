@@ -195,48 +195,56 @@ def check_topic(conn, owner: UUID, topic_id: UUID | None):
 def create(db: Database, owner: UUID, fields):
     with db.connect() as conn:
         lock_owner(conn, owner)
-        check_topic(conn, owner, fields.topic_id)
-        sources = resolve_sources(conn, owner, fields.sources, [])
-        require_evidence(fields.origin, sources)
-        values = {field: getattr(fields, field) for field in ITEM_FIELDS}
-        row = conn.execute(
-            """INSERT INTO portrait_items (owner_id, kind, content, origin, actuality, arguments, conditions, valid_from, valid_until, topic_id)
-               VALUES (%(owner)s,%(kind)s,%(content)s,%(origin)s,%(actuality)s,%(arguments)s,%(conditions)s,%(valid_from)s,%(valid_until)s,%(topic_id)s)
-               RETURNING id""", {**values, "owner": owner},
-        ).fetchone()
-        apply_sources(conn, owner, row["id"], sources)
-        result = detail(conn, owner, row["id"])
-        record(conn, owner, result, "created", reason=fields.reason)
-        return result
+        return create_locked(conn, owner, fields)
+
+
+def create_locked(conn, owner: UUID, fields):
+    check_topic(conn, owner, fields.topic_id)
+    sources = resolve_sources(conn, owner, fields.sources, [])
+    require_evidence(fields.origin, sources)
+    values = {field: getattr(fields, field) for field in ITEM_FIELDS}
+    row = conn.execute(
+        """INSERT INTO portrait_items (owner_id, kind, content, origin, actuality, arguments, conditions, valid_from, valid_until, topic_id)
+           VALUES (%(owner)s,%(kind)s,%(content)s,%(origin)s,%(actuality)s,%(arguments)s,%(conditions)s,%(valid_from)s,%(valid_until)s,%(topic_id)s)
+           RETURNING id""", {**values, "owner": owner},
+    ).fetchone()
+    apply_sources(conn, owner, row["id"], sources)
+    result = detail(conn, owner, row["id"])
+    record(conn, owner, result, "created", reason=fields.reason)
+    return result
 
 
 def edit(db: Database, owner: UUID, item_id: UUID, fields):
     with db.connect() as conn:
         lock_owner(conn, owner)
-        item = detail(conn, owner, item_id)
-        check_version(item, fields.version)
-        previous = {field: item[field] for field in ITEM_FIELDS}
-        updates = fields.model_dump(exclude_unset=True, exclude={"version", "reason", "sources"})
-        try:
-            values = PortraitFields.model_validate({**previous, **updates}).model_dump()
-        except ValidationError:
-            raise Problem("invalid_request") from None
-        check_topic(conn, owner, values["topic_id"])
-        sources = resolve_sources(conn, owner, fields.sources, item["sources"]) if "sources" in fields.model_fields_set else item["sources"]
-        if values == previous and [source["id"] for source in sources] == [source["id"] for source in item["sources"]]:
-            return item
-        require_evidence(values["origin"], sources)
-        conn.execute(
-            """UPDATE portrait_items SET kind = %(kind)s, content = %(content)s, origin = %(origin)s, actuality = %(actuality)s,
-                   arguments = %(arguments)s, conditions = %(conditions)s, valid_from = %(valid_from)s, valid_until = %(valid_until)s,
-                   topic_id = %(topic_id)s, confirmation = 'unconfirmed', reviewed_at = NULL,
-                   version = version + 1, updated_at = clock_timestamp()
-               WHERE owner_id = %(owner)s AND id = %(item)s""", {**values, "owner": owner, "item": item_id},
-        )
-        apply_sources(conn, owner, item_id, sources)
-        result = detail(conn, owner, item_id)
-        record(conn, owner, result, "edited", snapshot(item), fields.reason)
-        return result
+        return edit_locked(conn, owner, item_id, fields)
+
+
+def edit_locked(conn, owner: UUID, item_id: UUID, fields):
+    item = detail(conn, owner, item_id)
+    check_version(item, fields.version)
+    previous = {field: item[field] for field in ITEM_FIELDS}
+    updates = fields.model_dump(exclude_unset=True, exclude={"version", "reason", "sources"})
+    try:
+        values = PortraitFields.model_validate({**previous, **updates}).model_dump()
+    except ValidationError:
+        raise Problem("invalid_request") from None
+    check_topic(conn, owner, values["topic_id"])
+    sources = resolve_sources(conn, owner, fields.sources, item["sources"]) if "sources" in fields.model_fields_set else item["sources"]
+    if values == previous and [source["id"] for source in sources] == [source["id"] for source in item["sources"]]:
+        return item
+    require_evidence(values["origin"], sources)
+    conn.execute(
+        """UPDATE portrait_items SET kind = %(kind)s, content = %(content)s, origin = %(origin)s, actuality = %(actuality)s,
+               arguments = %(arguments)s, conditions = %(conditions)s, valid_from = %(valid_from)s, valid_until = %(valid_until)s,
+               topic_id = %(topic_id)s, confirmation = 'unconfirmed', reviewed_at = NULL,
+               version = version + 1, updated_at = clock_timestamp()
+           WHERE owner_id = %(owner)s AND id = %(item)s""", {**values, "owner": owner, "item": item_id},
+    )
+    apply_sources(conn, owner, item_id, sources)
+    result = detail(conn, owner, item_id)
+    record(conn, owner, result, "edited", snapshot(item), fields.reason)
+    return result
 
 
 def review(db: Database, owner: UUID, item_id: UUID, fields):
@@ -314,30 +322,34 @@ def redact_links(value, item_id: UUID):
 def delete(db: Database, owner: UUID, item_id: UUID, version: int):
     with db.connect() as conn:
         lock_owner(conn, owner)
-        item = detail(conn, owner, item_id)
-        check_version(item, version)
-        neighbors = {link["to_id"] if link["from_id"] == item_id else link["from_id"] for link in item["links"]}
-        previous = {other: redact_links(snapshot(detail(conn, owner, other)), item_id) for other in neighbors}
-        conn.execute("DELETE FROM portrait_items WHERE owner_id = %s AND id = %s", (owner, item_id))
-        prune_sources(conn, owner)
-        refs = {"owner": owner, "from_ref": Jsonb([{"from_id": str(item_id)}]), "to_ref": Jsonb([{"to_id": str(item_id)}])}
-        rows = conn.execute(
-            """SELECT item_id, version, previous, current FROM portrait_history WHERE owner_id = %(owner)s AND (
-                previous->'links' @> %(from_ref)s OR previous->'links' @> %(to_ref)s OR
-                current->'links' @> %(from_ref)s OR current->'links' @> %(to_ref)s
-            )""", refs,
+        return delete_locked(conn, owner, item_id, version)
+
+
+def delete_locked(conn, owner: UUID, item_id: UUID, version: int):
+    item = detail(conn, owner, item_id)
+    check_version(item, version)
+    neighbors = {link["to_id"] if link["from_id"] == item_id else link["from_id"] for link in item["links"]}
+    previous = {other: redact_links(snapshot(detail(conn, owner, other)), item_id) for other in neighbors}
+    conn.execute("DELETE FROM portrait_items WHERE owner_id = %s AND id = %s", (owner, item_id))
+    prune_sources(conn, owner)
+    refs = {"owner": owner, "from_ref": Jsonb([{"from_id": str(item_id)}]), "to_ref": Jsonb([{"to_id": str(item_id)}])}
+    rows = conn.execute(
+        """SELECT item_id, version, previous, current FROM portrait_history WHERE owner_id = %(owner)s AND (
+            previous->'links' @> %(from_ref)s OR previous->'links' @> %(to_ref)s OR
+            current->'links' @> %(from_ref)s OR current->'links' @> %(to_ref)s
+        )""", refs,
+    )
+    for row in rows:
+        old = redact_links(row["previous"], item_id)
+        new = redact_links(row["current"], item_id)
+        conn.execute(
+            "UPDATE portrait_history SET previous = %s, current = %s WHERE owner_id = %s AND item_id = %s AND version = %s",
+            (Jsonb(old) if old is not None else None, Jsonb(new), owner, row["item_id"], row["version"]),
         )
-        for row in rows:
-            old = redact_links(row["previous"], item_id)
-            new = redact_links(row["current"], item_id)
-            conn.execute(
-                "UPDATE portrait_history SET previous = %s, current = %s WHERE owner_id = %s AND item_id = %s AND version = %s",
-                (Jsonb(old) if old is not None else None, Jsonb(new), owner, row["item_id"], row["version"]),
-            )
-        for other in neighbors:
-            bump_version(conn, owner, other)
-            current = detail(conn, owner, other)
-            record(conn, owner, current, "related_deleted", previous[other])
+    for other in neighbors:
+        bump_version(conn, owner, other)
+        current = detail(conn, owner, other)
+        record(conn, owner, current, "related_deleted", previous[other])
 
 
 def export(conn, owner: UUID):

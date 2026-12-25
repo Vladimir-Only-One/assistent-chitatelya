@@ -4,8 +4,9 @@ import { Chat } from './Chat'
 import { Jobs } from './Jobs'
 import { Interests } from './interests/Interests'
 import { Portrait } from './portrait/Portrait'
+import { Interviews } from './interview/Interviews'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -47,11 +48,13 @@ export function App() {
         <nav className="tabs" aria-label="Разделы">
           <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
           <button aria-pressed={tab === 'portrait'} onClick={() => setTab('portrait')}>Мой портрет</button>
+          <button aria-pressed={tab === 'interview'} onClick={() => setTab('interview')}>Интервью</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
         {tab === 'interests' && <Interests />}
         {tab === 'portrait' && <Portrait />}
+        {tab === 'interview' && <Interviews />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>

@@ -136,7 +136,7 @@ class PortraitSnapshot(PortraitFields):
 class PortraitChange(BaseModel):
     version: int
     actor_id: UUID
-    action: Literal["created", "edited", "reviewed", "link_added", "link_removed", "related_deleted"]
+    action: Literal["created", "edited", "reviewed", "link_added", "link_removed", "related_deleted", "interview_source_removed"]
     reason: str | None
     previous: PortraitSnapshot | None
     current: PortraitSnapshot

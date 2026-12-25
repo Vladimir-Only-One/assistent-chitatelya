@@ -33,6 +33,9 @@ class OpenAIResponses:
         self.settings = settings
 
     def answer(self, turns: list[Turn]) -> Completion:
+        return self.respond(turns, INSTRUCTIONS)
+
+    def respond(self, turns: list[Turn], instructions: str, *, structured_format=None) -> Completion:
         settings = self.settings
         if not settings.llm_configured:
             raise Problem("llm_not_configured")
@@ -40,15 +43,16 @@ class OpenAIResponses:
             with openai.OpenAI(
                 api_key=settings.openai_api_key.get_secret_value().strip(),
                 base_url="https://api.openai.com/v1",
-                timeout=float(settings.openai_timeout_seconds),
+                timeout=float(min(settings.openai_timeout_seconds, 30) if structured_format else settings.openai_timeout_seconds),
                 max_retries=0,
             ) as client:
                 response = client.responses.create(
                     model=settings.openai_model.strip(),
-                    instructions=INSTRUCTIONS,
+                    instructions=instructions,
                     input=turns,
                     max_output_tokens=settings.openai_max_output_tokens,
                     store=False,
+                    **({"text": {"format": structured_format}} if structured_format else {}),
                 )
         except openai.APITimeoutError:
             raise Problem("llm_timeout") from None
