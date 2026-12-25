@@ -25,6 +25,7 @@ it('показывает структуру, читает текст частя�
     if (init?.method === 'DELETE') { present = false; return response(null, 204) }
     if (path.startsWith('/api/books?')) return response(present ? [book] : [])
     if (path.endsWith('/work')) return response([])
+    if (path.endsWith('/readings')) return response([])
     if (path.includes('/sections/')) {
       const offset = path.includes('offset=12000') ? 12000 : 0
       return response({ ...book.sections[0], offset, content: offset ? 'Конец' : 'а'.repeat(12000) })
@@ -48,6 +49,7 @@ it('сохраняет черновик метаданных при конфли
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     if (path.endsWith('/settings')) return response({ max_bytes: 102400 })
     if (path.endsWith('/work')) return response([])
+    if (path.endsWith('/readings')) return response([])
     if (init?.method === 'PATCH') return response({ error: { code: 'book_version', message: 'Версия изменилась.' } }, 409)
     return response(path.startsWith('/api/books?') ? [book] : book)
   }))

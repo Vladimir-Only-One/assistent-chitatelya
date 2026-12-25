@@ -138,6 +138,9 @@ def reprocess(db, owner, book_id):
         if conn.execute("SELECT 1 FROM work_runs WHERE owner_id=%s AND book_id=%s AND status IN ('queued','running')",
                         (owner, book_id)).fetchone():
             raise Problem("conflict")
+        if conn.execute("SELECT 1 FROM reading_essays WHERE owner_id=%s AND book_id=%s AND status IN ('queued','running')",
+                        (owner, book_id)).fetchone():
+            raise Problem("conflict")
         enqueue(conn, db, owner, book_id)
         conn.execute("""UPDATE books SET status='queued',error_code=NULL,version=version+1,updated_at=clock_timestamp()
                         WHERE owner_id=%s AND id=%s""", (owner, book_id))

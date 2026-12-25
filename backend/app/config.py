@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     work_embedding_model: str = ""
     work_embedding_dimensions: int = Field(default=64, ge=8, le=2000)
     work_max_requests: int = Field(default=250, ge=3, le=1000)
+    reading_provider: Literal["fixture"] = "fixture"
     chat_max_chars: int = Field(default=1000, ge=100, le=2000)
     chat_history_chars: int = Field(default=3000, ge=0, le=10000)
     chat_requests_per_minute: int = Field(default=8, ge=1, le=60)

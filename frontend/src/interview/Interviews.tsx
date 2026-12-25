@@ -275,7 +275,7 @@ function Conversation({ view, settings, show, remove, onGone }: {
     {!error && last?.status === 'failed' && <p role="alert">{errorLabels[last.error_code ?? ''] ?? 'Реплика осталась в истории. Можно повторить запрос или отправить новую.'}</p>}
     {confirming && <div className="interview-form">
       <p>{session.mode === 'private' ? 'Очистить приватную беседу?' :
-        'Удалить историю и кандидатов? Из портрета будут удалены сведения, которые зависят от этих реплик.'}</p>
+        'Удалить историю и кандидатов? Зависимые сведения портрета и связанные персональные эссе будут удалены.'}</p>
       <div className="interview-actions">
         <button disabled={mutating} onClick={() => {
           cancelled.current = true

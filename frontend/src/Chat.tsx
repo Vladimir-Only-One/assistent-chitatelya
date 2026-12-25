@@ -119,7 +119,7 @@ function Conversation({ dialog, llmConfigured, onDelete }: { dialog: Dialog; llm
   }
 
   async function remove() {
-    if (!window.confirm('Удалить этот тестовый диалог и его историю?')) return
+    if (!window.confirm('Удалить диалог и его историю? Связанные персональные эссе также будут удалены.')) return
     setDeleting(true)
     setError('')
     try {

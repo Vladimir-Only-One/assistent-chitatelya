@@ -12,4 +12,14 @@
 .work-panel { border-block: 1px solid #d5dadf; padding-block: .8rem; margin-block: 1rem; overflow-wrap: anywhere; }
 .work-panel li { margin-block: .5rem; }
 .work-panel h5 { font-size: 1rem; margin-block: .8rem .4rem; }
+.reading-notes aside { border-left: 3px solid #aebbc4; padding: .5rem .8rem; margin: .5rem 0; }
+.reading-paragraph { margin-block: 1rem; }
+.reading-result fieldset label, .work-panel fieldset label { display: block; margin-block: .35rem; }
+@media print {
+  .app-header, .system-status, .tabs, .library-layout > aside, .library-card > :not(.work-panel),
+  .work-panel:not(:has(.reading-result)), .reading-result button, .reading-result fieldset,
+  .reading-result details, .reading-result a { display: none !important; }
+  .reading-panel > :not(.reading-result) { display: none !important; }
+  .reading-notes { border-left: 1px solid #888; font-size: .9em; }
+}
 @media (max-width: 760px) { .library-layout { grid-template-columns: minmax(0, 1fr); } }

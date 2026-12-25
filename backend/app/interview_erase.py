@@ -28,6 +28,10 @@ def restore_sources(conn, owner, item_id, values):
 
 
 def restore_item(conn, owner, item_id, snapshot):
+    # Removing a source must also remove readings derived from its earlier portrait version.
+    conn.execute("""DELETE FROM reading_essays e USING reading_context c
+                    WHERE (e.owner_id,e.id)=(c.owner_id,c.essay_id) AND c.owner_id=%s AND c.item_id=%s""",
+                 (owner, item_id))
     values = PortraitFields.model_validate({key: snapshot[key] for key in portrait.ITEM_FIELDS}).model_dump()
     topic = values["topic_id"]
     if topic and not conn.execute("SELECT 1 FROM interest_topics WHERE id=%s AND (owner_id IS NULL OR owner_id=%s)", (topic,owner)).fetchone():
@@ -44,9 +48,11 @@ def restore_item(conn, owner, item_id, snapshot):
 
 
 def delete_session(db, owner, session_id):
+    from .reading import erase_dialog_readings
     with db.connect() as conn:
         lock_owner(conn, owner)
         session_row(conn, owner, session_id)
+        erase_dialog_readings(conn, owner, session_id)
         changes = conn.execute(
             """SELECT p.id, max(v.version) = p.version AS discard_current
                FROM portrait_interview_versions v JOIN portrait_items p ON (p.owner_id,p.id)=(v.owner_id,v.item_id)

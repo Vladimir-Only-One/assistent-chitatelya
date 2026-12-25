@@ -19,6 +19,7 @@ from .interests_api import router as interests_router
 from .interview_api import router as interview_router
 from .books_api import router as books_router
 from .work_api import router as work_router
+from .reading_api import router as reading_router
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
@@ -88,6 +89,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(interview_router)
     app.include_router(books_router)
     app.include_router(work_router)
+    app.include_router(reading_router)
 
     @app.get("/api/health")
     def health():

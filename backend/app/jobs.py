@@ -132,6 +132,10 @@ def claim_job(db: Database):
                         AND NOT EXISTS (SELECT 1 FROM jobs newer WHERE newer.owner_id=j.owner_id
                             AND newer.type='work' AND newer.params->>'run_id'=r.id::text
                             AND newer.created_at>j.created_at)""")
+        conn.execute("""UPDATE reading_essays e SET status='failed',error_code='job_interrupted',
+                        updated_at=clock_timestamp() FROM jobs j WHERE (e.owner_id,e.job_id)=(j.owner_id,j.id)
+                        AND j.type='essay' AND j.status='failed' AND j.error_code='job_interrupted'
+                        AND e.status IN ('queued','running')""")
         return conn.execute(
             """WITH candidate AS (
                    SELECT id, owner_id FROM jobs WHERE attempts < max_attempts AND (

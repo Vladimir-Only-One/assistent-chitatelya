@@ -1,0 +1,170 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, errorText } from '../api'
+
+type Mode = 'neutral' | 'moderate' | 'deep'
+type Pages = '1-2' | '3-4' | '5-6'
+type Context = { id: string; version: number; kind: string; origin: string; confirmation: string; content: string }
+type Run = { id: string; version: number; status: string }
+type Note = { paragraph: number; kind: string; text: string; chunk_id: string | null; quote: string | null
+  translation: string | null; context_id: string | null; context_version: number | null; provenance: string }
+type Result = { paragraphs: { text: string; sources: string[] }[]; notes: Note[]; limitations: string[]
+  words: number; short_source: boolean; range: number[] }
+type Essay = { id: string; run_id: string; status: 'queued' | 'running' | 'failed' | 'ready'
+  phase: 'context' | 'generate' | 'verify' | 'complete'; error_code: string | null; created_at: string
+  generation_attempts: number
+  settings: { goal: string; mode: Mode; pages: Pages; run_version: number; generator: string }
+  context: Context[]; result?: Result | null }
+type Preview = { suggested_mode: Mode; reason: string; items: Context[] }
+type Chunk = { section_id: string; start_char: number; content: string }
+
+const modes: Record<Mode, string> = { neutral: 'Нейтральный', moderate: 'Умеренный', deep: 'Глубокий' }
+const phases = { context: 'Подготовка контекста', generate: 'Генерация', verify: 'Проверка', complete: 'Готово' }
+const labels: Record<string, string> = { meaning: 'Смысл', interpretation: 'Интерпретация', personal: 'Личная значимость',
+  alternative: 'Альтернативный взгляд', external: 'Внешний контекст', question: 'Вопрос' }
+const origins: Record<string, string> = { direct_statement: 'Прямое высказывание', observation: 'Наблюдение',
+  hypothesis: 'Гипотеза', unconfirmed: 'Не подтверждено', confirmed: 'Подтверждено', rejected: 'Отклонено' }
+
+export function ReadingPanel({ bookId, openSource }: { bookId: string; openSource: (section: string, offset: number) => void }) {
+  const [runs, setRuns] = useState<Run[]>([])
+  const [runId, setRunId] = useState('')
+  const [goal, setGoal] = useState('')
+  const [mode, setMode] = useState<Mode>('neutral')
+  const [pages, setPages] = useState<Pages>('1-2')
+  const [preview, setPreview] = useState<Preview>()
+  const [selected, setSelected] = useState<string[]>([])
+  const [essays, setEssays] = useState<Essay[]>([])
+  const [essay, setEssay] = useState<Essay>()
+  const [essayId, setEssayId] = useState('')
+  const [hidden, setHidden] = useState<string[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const requestKey = useRef(crypto.randomUUID())
+  const revision = useRef(0)
+  const base = `/books/${bookId}/readings`
+
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    async function refresh() {
+      const current = revision.current
+      try {
+        const [models, history, detail] = await Promise.all([
+          api<Run[]>(`/books/${bookId}/work`), api<Essay[]>(base),
+          essayId ? api<Essay>(`${base}/${essayId}`) : Promise.resolve(undefined),
+        ])
+        if (active && current === revision.current) {
+          setRuns(models.filter(item => item.status === 'ready'))
+          setRunId(old => old || models.find(item => item.status === 'ready')?.id || '')
+          setEssays(history); setEssay(detail)
+        }
+      } catch (problem) { if (active) setError(errorText(problem)) }
+      if (active) timer = setTimeout(refresh, 3000)
+    }
+    void refresh()
+    return () => { active = false; clearTimeout(timer) }
+  }, [base, bookId, essayId])
+
+  function changed() { requestKey.current = crypto.randomUUID(); revision.current++ }
+  function invalidate() { changed(); setPreview(undefined); setSelected([]) }
+  async function action(fn: () => Promise<void>) {
+    setBusy(true); setError('')
+    try { await fn() } catch (problem) { setError(errorText(problem)) }
+    finally { setBusy(false) }
+  }
+  async function loadPreview() {
+    const data = await api<Preview>(`${base}/preview`, { method: 'POST', body: { run_id: runId, goal } })
+    setPreview(data); setMode(data.suggested_mode)
+    setSelected(data.items.map(item => item.id)); changed()
+  }
+  async function create() {
+    const context = mode === 'neutral' ? [] : (preview?.items ?? []).filter(item => selected.includes(item.id))
+      .map(({ id, version }) => ({ id, version }))
+    const next = await api<Essay>(base, { method: 'POST', body: {
+      request_key: requestKey.current, run_id: runId, goal, mode, pages, context,
+    } })
+    revision.current++; setEssayId(next.id); setEssay(next); setHidden([]); setConfirm(false)
+    setEssays(old => [next, ...old.filter(item => item.id !== next.id)])
+    requestKey.current = crypto.randomUUID()
+  }
+  function openChunk(id: string, quote?: string | null) {
+    if (!essay) return
+    void action(async () => {
+      const chunk = await api<Chunk>(`/books/${bookId}/work/${essay.run_id}/chunks/${id}`)
+      const index = quote ? chunk.content.indexOf(quote) : 0
+      openSource(chunk.section_id, chunk.start_char + (index > 0 ? Array.from(chunk.content.slice(0, index)).length : 0))
+    })
+  }
+  function selectEssay(id: string) { revision.current++; setEssayId(id); setEssay(undefined); setHidden([]); setConfirm(false) }
+
+  return <section className="work-panel reading-panel" aria-label="Персональное чтение">
+    <h4>Персональное чтение</h4>
+    {!runs.length ? <p>Сначала запустите анализ произведения и дождитесь его готовности.</p> :
+      <form className="library-form" onSubmit={event => { event.preventDefault(); void action(create) }}>
+        <label>Версия анализа<select value={runId} onChange={event => { setRunId(event.target.value); invalidate() }}>
+          {runs.map(run => <option key={run.id} value={run.id}>Версия {run.version}</option>)}
+        </select></label>
+        <label>Цель чтения<input maxLength={500} placeholder="Общее понимание" value={goal}
+          onChange={event => { setGoal(event.target.value); invalidate() }} /></label>
+        <button type="button" disabled={busy || !runId} onClick={() => void action(loadPreview)}>Подобрать контекст</button>
+        {preview && <><p>Рекомендация: {modes[preview.suggested_mode]}. {preview.reason}</p>
+          <label>Персонализация<select value={mode} onChange={event => { setMode(event.target.value as Mode); changed() }}>
+            {(Object.keys(modes) as Mode[]).map(value => <option key={value} value={value}>{modes[value]}</option>)}
+          </select></label>
+          {mode !== 'neutral' && <fieldset><legend>Контекст портрета</legend>
+            {!preview.items.length && <p>Контекст отсутствует. Чтение будет нейтральным по содержанию.</p>}
+            {preview.items.map(item => <label key={item.id}><input type="checkbox" checked={selected.includes(item.id)}
+              onChange={event => { setSelected(old => event.target.checked ? [...old, item.id] : old.filter(id => id !== item.id)); changed() }} />
+              {origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</label>)}
+          </fieldset>}
+        </>}
+        <label>Объём<select value={pages} onChange={event => { setPages(event.target.value as Pages); changed() }}>
+          <option value="1-2">1–2 страницы</option><option value="3-4">3–4 страницы</option><option value="5-6">5–6 страниц</option>
+        </select></label>
+        <small>Ориентир — 275 слов основного текста на страницу.</small>
+        <button disabled={busy || !preview}>Создать эссе</button>
+      </form>}
+    {error && <p role="alert">{error}</p>}
+    <h5>История чтений</h5>
+    {essays.length ? <ul>{essays.map(item => <li key={item.id}><button onClick={() => selectEssay(item.id)}>
+      {new Date(item.created_at).toLocaleString('ru-RU')} · {modes[item.settings.mode]} · {item.settings.pages} · {phases[item.phase]}
+    </button></li>)}</ul> : <p>Чтений пока нет.</p>}
+    {essay && <article className="reading-result">
+      <h5>Эссе · {modes[essay.settings.mode]}</h5>
+      <p>Цель: {essay.settings.goal} · анализ v{essay.settings.run_version} · {essay.settings.generator}</p>
+      <p role="status">{phases[essay.phase]} · {essay.status === 'failed' ? 'Ошибка' : essay.status === 'ready' ? 'Готово' : 'В обработке'}</p>
+      <details><summary>Снимок контекста ({essay.context.length})</summary>
+        {essay.context.map(item => <p key={item.id}>{origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</p>)}
+      </details>
+      {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{essay.generation_attempts >= 2 ?
+        <p>Лимит генерации исчерпан. Можно создать новое эссе.</p> : <button disabled={busy} onClick={() => void action(async () => {
+        const next = await api<Essay>(`${base}/${essay.id}/retry`, { method: 'POST' }); setEssay(next)
+      })}>Повторить задание</button>}</>}
+      {essay.result && <><p>Основной текст · {essay.result.words} слов · диапазон {essay.result.range.join('–')}</p>
+        {essay.result.short_source && <p>Источник слишком короткий для выбранного объёма.</p>}
+        <fieldset><legend>Показывать ремарки</legend>{Object.entries(labels).map(([key, label]) => <label key={key}>
+          <input type="checkbox" checked={!hidden.includes(key)} onChange={event => setHidden(old =>
+            event.target.checked ? old.filter(k => k !== key) : [...old, key])} />{label}</label>)}</fieldset>
+        {essay.result.paragraphs.map((paragraph, index) => <section key={index} className="reading-paragraph">
+          <p>{paragraph.text}</p>
+          <div className="reading-notes">
+            {essay.result!.notes.filter(note => note.paragraph === index && !hidden.includes(note.kind)).map((note, i) =>
+              <aside key={i}><strong>{labels[note.kind]} · {note.provenance}</strong><p>{note.text}</p>
+                {note.quote && <q>{note.quote}</q>}{note.translation && <p>Перевод: {note.translation}</p>}
+                {note.chunk_id && <button onClick={() => openChunk(note.chunk_id!, note.quote)}>Открыть источник</button>}
+              </aside>)}
+            {paragraph.sources.map(id => <button key={id} onClick={() => openChunk(id)}>Источник абзаца</button>)}
+          </div>
+        </section>)}
+        {essay.result.limitations.map((text, i) => <p key={i}><small>{text}</small></p>)}
+        <a href={`/api${base}/${essay.id}/markdown`} download>Экспорт Markdown</a>
+        <button onClick={() => window.print()}>Печать</button>
+      </>}
+      {confirm ? <p>Удалить это эссе? <button disabled={busy} onClick={() => void action(async () => {
+        await api<void>(`${base}/${essay.id}`, { method: 'DELETE' }); revision.current++
+        setEssayId(''); setEssay(undefined); setConfirm(false); setEssays(old => old.filter(e => e.id !== essay.id))
+      })}>Подтвердить удаление эссе</button> <button onClick={() => setConfirm(false)}>Отмена</button></p> :
+        <button onClick={() => setConfirm(true)}>Удалить эссе</button>}
+    </article>}
+  </section>
+}

@@ -49,6 +49,10 @@ def create_dialog(db: Database, owner: UUID, title: str):
 
 def delete_dialog(db: Database, owner: UUID, dialog_id: UUID) -> None:
     with db.connect() as conn:
+        from .reading import erase_dialog_readings
+        lock_owner(conn, owner)
+        get_dialog(conn, owner, dialog_id)
+        erase_dialog_readings(conn, owner, dialog_id)
         deleted = conn.execute(f"DELETE FROM dialogs d WHERE owner_id = %s AND id = %s AND {TECHNICAL}", (owner, dialog_id))
         if not deleted.rowcount:
             raise Problem("not_found")

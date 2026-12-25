@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '../api'
 import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
 import { WorkPanel } from './WorkPanel'
+import { ReadingPanel } from './ReadingPanel'
 import './library.css'
 
 function message(error: unknown) {
@@ -169,13 +170,17 @@ function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDe
       })}>Повторить обработку</button>
       <button disabled={busy} onClick={() => setConfirm(true)}>Удалить книгу</button>
     </div>
-    {confirm && <div><p>Удалить оригинал и извлечённый текст?</p>
+    {confirm && <div><p>Удалить оригинал, извлечённый текст, анализ и все связанные эссе?</p>
       <button disabled={busy} onClick={() => void action(async () => {
         await api<void>(`/books/${book.id}`, { method: 'DELETE' }); changed()
       })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>
     </div>}
     {book.status === 'ready' && <>
       <WorkPanel bookId={book.id} openSource={(id, offset) => {
+        const target = book.sections.find(row => row.id === id)
+        if (target) read(target, offset)
+      }} />
+      <ReadingPanel bookId={book.id} openSource={(id, offset) => {
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />
