@@ -135,6 +135,9 @@ def reprocess(db, owner, book_id):
         row = book_row(conn, owner, book_id, locked=True)
         if row["status"] not in ("ready", "failed"):
             raise Problem("conflict")
+        if conn.execute("SELECT 1 FROM work_runs WHERE owner_id=%s AND book_id=%s AND status IN ('queued','running')",
+                        (owner, book_id)).fetchone():
+            raise Problem("conflict")
         enqueue(conn, db, owner, book_id)
         conn.execute("""UPDATE books SET status='queued',error_code=NULL,version=version+1,updated_at=clock_timestamp()
                         WHERE owner_id=%s AND id=%s""", (owner, book_id))
@@ -207,12 +210,18 @@ def process(db, claim):
             conn.execute("""UPDATE jobs SET status='failed',error_code=%s,lease_id=NULL,lease_expires_at=NULL,
                             updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s""", (failure, owner, job_id))
             return
-        conn.execute("DELETE FROM book_sections WHERE owner_id=%s AND book_id=%s", (owner, book_id))
-        for index, section in enumerate(sections):
-            conn.execute("""INSERT INTO book_sections (id,owner_id,book_id,position,heading,page_number,content)
-                            VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-                         (uuid5(book_id, str(index)), owner, book_id, index, section["heading"],
-                          section["page_number"], section["content"]))
+        existing = conn.execute("""SELECT heading,page_number,content FROM book_sections
+                                   WHERE owner_id=%s AND book_id=%s ORDER BY position""", (owner, book_id)).fetchall()
+        if existing != sections:
+            conn.execute("""DELETE FROM jobs WHERE owner_id=%s AND type='work' AND id IN
+                            (SELECT job_id FROM book_jobs WHERE owner_id=%s AND book_id=%s)""", (owner, owner, book_id))
+            conn.execute("DELETE FROM work_runs WHERE owner_id=%s AND book_id=%s", (owner, book_id))
+            conn.execute("DELETE FROM book_sections WHERE owner_id=%s AND book_id=%s", (owner, book_id))
+            for index, section in enumerate(sections):
+                conn.execute("""INSERT INTO book_sections (id,owner_id,book_id,position,heading,page_number,content)
+                                VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                             (uuid5(book_id, str(index)), owner, book_id, index, section["heading"],
+                              section["page_number"], section["content"]))
         conn.execute("""UPDATE books SET status='ready',error_code=NULL,processed_at=clock_timestamp(),
                         updated_at=clock_timestamp(),version=version+1,edition=COALESCE(edition,%s),
                         language=COALESCE(language,%s),source_metadata=%s WHERE owner_id=%s AND id=%s""",

@@ -7,6 +7,17 @@ x-job-settings: &job-settings
   WORKER_STALE_SECONDS: ${WORKER_STALE_SECONDS:-6}
   DEMO_STEP_SECONDS: ${DEMO_STEP_SECONDS:-2}
 
+x-work-settings: &work-settings
+  WORK_PROVIDER: ${WORK_PROVIDER:-fixture}
+  WORK_OPENAI_APPROVED: ${WORK_OPENAI_APPROVED:-false}
+  WORK_ANALYSIS_MODEL: ${WORK_ANALYSIS_MODEL:-}
+  WORK_EMBEDDING_MODEL: ${WORK_EMBEDDING_MODEL:-}
+  WORK_EMBEDDING_DIMENSIONS: ${WORK_EMBEDDING_DIMENSIONS:-64}
+  WORK_MAX_REQUESTS: ${WORK_MAX_REQUESTS:-250}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-30}
+  OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-512}
+
 services:
   db:
     image: postgres:17.12-bookworm
@@ -35,7 +46,7 @@ services:
   backend:
     build: ./backend
     environment:
-      <<: *job-settings
+      <<: [*job-settings, *work-settings]
       DATABASE_URL: *database-url
       APP_ORIGIN: http://127.0.0.1:8080
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -64,7 +75,7 @@ services:
     build: ./backend
     command: [python, -m, app.worker]
     environment:
-      <<: *job-settings
+      <<: [*job-settings, *work-settings]
       DATABASE_URL: *database-url
       BOOK_STORAGE_DIR: /app/books
       BOOK_MAX_BYTES: ${BOOK_MAX_BYTES:-20971520}

@@ -121,9 +121,17 @@ def claim_job(db: Database):
                         version=b.version+1,updated_at=clock_timestamp()
                         FROM book_jobs bj JOIN jobs j ON (j.owner_id,j.id)=(bj.owner_id,bj.job_id)
                         WHERE (b.owner_id,b.id)=(bj.owner_id,bj.book_id)
-                        AND b.status IN ('queued','processing') AND j.status='failed' AND j.error_code='job_interrupted'
+                        AND b.status IN ('queued','processing') AND j.type='book' AND j.status='failed' AND j.error_code='job_interrupted'
                         AND NOT EXISTS (SELECT 1 FROM book_jobs newer JOIN jobs nj ON (nj.owner_id,nj.id)=(newer.owner_id,newer.job_id)
-                            WHERE (newer.owner_id,newer.book_id)=(bj.owner_id,bj.book_id) AND nj.created_at > j.created_at)""")
+                            WHERE (newer.owner_id,newer.book_id)=(bj.owner_id,bj.book_id) AND nj.type='book'
+                            AND nj.created_at > j.created_at)""")
+        conn.execute("""UPDATE work_runs r SET status='failed',error_code='job_interrupted',
+                        updated_at=clock_timestamp() FROM jobs j
+                        WHERE j.owner_id=r.owner_id AND j.type='work' AND j.params->>'run_id'=r.id::text
+                        AND j.status='failed' AND j.error_code='job_interrupted' AND r.status IN ('queued','running')
+                        AND NOT EXISTS (SELECT 1 FROM jobs newer WHERE newer.owner_id=j.owner_id
+                            AND newer.type='work' AND newer.params->>'run_id'=r.id::text
+                            AND newer.created_at>j.created_at)""")
         return conn.execute(
             """WITH candidate AS (
                    SELECT id, owner_id FROM jobs WHERE attempts < max_attempts AND (

@@ -6,7 +6,8 @@ from uuid import UUID, uuid4
 import psycopg
 
 from .config import Settings
-from . import books
+from . import books, work_analysis
+from .errors import Problem
 from .db import Database, schema_ready
 from .jobs import claim_job, fail_job, heartbeat, publish, renew_lease, save_step
 
@@ -28,7 +29,10 @@ def run_book(db, worker_id, claim):
     renewal = Thread(target=keep_alive, daemon=True)
     renewal.start()
     try:
-        books.process(db, claim)
+        if claim["type"] == "work":
+            work_analysis.process(db, claim)
+        else:
+            books.process(db, claim)
     finally:
         stopped.set()
         renewal.join()
@@ -70,15 +74,24 @@ def main() -> None:
                     claim = claim_job(db)
                     if claim is not None:
                         try:
-                            if claim["type"] == "book":
+                            if claim["type"] in ("book", "work"):
                                 run_book(db, worker_id, claim)
                             else:
                                 run_demo(db, worker_id, claim)
                         except psycopg.Error:
                             raise
+                        except Problem as error:
+                            if claim["type"] == "work":
+                                work_analysis.fail(db, claim, error.code)
+                            elif claim["type"] == "book":
+                                books.fail_claim(db, claim)
+                            else:
+                                fail_job(db, claim, error.code)
                         except Exception:
                             LOGGER.error("job_failed job_id=%s", claim["id"])
-                            if claim["type"] == "book":
+                            if claim["type"] == "work":
+                                work_analysis.fail(db, claim, "job_error")
+                            elif claim["type"] == "book":
                                 books.fail_claim(db, claim)
                             else:
                                 fail_job(db, claim, "job_error")

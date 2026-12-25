@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '../api'
 import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
+import { WorkPanel } from './WorkPanel'
 import './library.css'
 
 function message(error: unknown) {
@@ -120,6 +121,11 @@ function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDe
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  const sourceRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (part) sourceRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [part])
 
   async function action(run: () => Promise<void>) {
     setBusy(true); setError('')
@@ -169,13 +175,17 @@ function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDe
       })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>
     </div>}
     {book.status === 'ready' && <>
+      <WorkPanel bookId={book.id} openSource={(id, offset) => {
+        const target = book.sections.find(row => row.id === id)
+        if (target) read(target, offset)
+      }} />
       <h4>Структура</h4>
       <ol className="library-list">{book.sections.map(row => <li key={row.id}>
         <button aria-pressed={section?.id === row.id} onClick={() => read(row)}>
           {row.page_number ? `Страница ${row.page_number}` : row.heading || `Раздел ${row.position + 1}`}
         </button>
       </li>)}</ol>
-      {part && section && <section aria-label="Текст раздела">
+      {part && section && <section ref={sourceRef} aria-label="Текст раздела">
         <h4>{section.page_number ? `Страница ${section.page_number}` : section.heading || `Раздел ${section.position + 1}`}</h4>
         <p>Позиция {part.offset} из {part.chars}</p>
         <pre className="library-text">{part.content}</pre>

@@ -9,4 +9,7 @@
 .library-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .8rem; }
 .library-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 65vh; overflow: auto; }
 .library [role="alert"] { color: #962e2b; }
+.work-panel { border-block: 1px solid #d5dadf; padding-block: .8rem; margin-block: 1rem; overflow-wrap: anywhere; }
+.work-panel li { margin-block: .5rem; }
+.work-panel h5 { font-size: 1rem; margin-block: .8rem .4rem; }
 @media (max-width: 760px) { .library-layout { grid-template-columns: minmax(0, 1fr); } }
