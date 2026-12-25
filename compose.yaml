@@ -43,6 +43,8 @@ services:
       OPENAI_TIMEOUT_SECONDS: ${OPENAI_TIMEOUT_SECONDS:-30}
       OPENAI_MAX_OUTPUT_TOKENS: ${OPENAI_MAX_OUTPUT_TOKENS:-512}
       INTERVIEW_PROVIDER: ${INTERVIEW_PROVIDER:-fixture}
+      BOOK_STORAGE_DIR: /app/books
+      BOOK_MAX_BYTES: ${BOOK_MAX_BYTES:-20971520}
       CHAT_MAX_CHARS: ${CHAT_MAX_CHARS:-1000}
       CHAT_HISTORY_CHARS: ${CHAT_HISTORY_CHARS:-3000}
       CHAT_REQUESTS_PER_MINUTE: ${CHAT_REQUESTS_PER_MINUTE:-8}
@@ -54,6 +56,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    volumes:
+      - book-data:/app/books
     restart: unless-stopped
 
   worker:
@@ -62,6 +66,10 @@ services:
     environment:
       <<: *job-settings
       DATABASE_URL: *database-url
+      BOOK_STORAGE_DIR: /app/books
+      BOOK_MAX_BYTES: ${BOOK_MAX_BYTES:-20971520}
+    volumes:
+      - book-data:/app/books
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -104,3 +112,4 @@ services:
 
 volumes:
   postgres-data:
+  book-data:

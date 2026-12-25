@@ -1,5 +1,6 @@
 from urllib.parse import urlsplit
 from typing import Literal
+from pathlib import Path
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +16,8 @@ class Settings(BaseSettings):
     openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
     openai_max_output_tokens: int = Field(default=512, ge=16, le=2048)
     interview_provider: Literal["fixture", "openai"] = "fixture"
+    book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"
+    book_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     chat_max_chars: int = Field(default=1000, ge=100, le=2000)
     chat_history_chars: int = Field(default=3000, ge=0, le=10000)
     chat_requests_per_minute: int = Field(default=8, ge=1, le=60)

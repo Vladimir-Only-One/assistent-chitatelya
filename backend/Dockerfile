@@ -12,7 +12,7 @@ COPY tests tests
 CMD ["python", "-m", "pytest", "-q"]
 
 FROM base AS runtime
-RUN uv sync --locked --no-dev && useradd --system --uid 10001 reader
+RUN uv sync --locked --no-dev && useradd --system --uid 10001 reader && mkdir /app/books && chown reader /app/books
 COPY app app
 COPY migrations migrations
 USER 10001

@@ -29,7 +29,7 @@ class StubLLM:
 
 
 @pytest.fixture
-def test_settings():
+def test_settings(tmp_path):
     dsn = os.getenv("TEST_DATABASE_URL")
     if not dsn:
         pytest.skip("Set TEST_DATABASE_URL to a separate database whose name ends with _test")
@@ -44,6 +44,7 @@ def test_settings():
             database_url=make_conninfo(dsn, options=f"-c search_path={namespace}"),
             app_origin=ORIGIN, openai_api_key="", openai_model="",
             demo_step_seconds=0, worker_poll_seconds=0.1, worker_stale_seconds=2,
+            book_storage_dir=tmp_path / "books",
         )
         yield settings
     finally:

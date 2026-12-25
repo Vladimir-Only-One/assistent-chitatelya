@@ -1,0 +1,190 @@
+import { useEffect, useState } from 'react'
+import { api, ApiError, errorText } from '../api'
+import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
+import './library.css'
+
+function message(error: unknown) {
+  return error instanceof ApiError ? bookErrors[error.code ?? ''] ?? error.message : errorText(error)
+}
+
+export function Library() {
+  const [books, setBooks] = useState<Book[]>([])
+  const [selected, setSelected] = useState<string>()
+  const [detail, setDetail] = useState<BookDetail>()
+  const [query, setQuery] = useState('')
+  const [format, setFormat] = useState<BookFormat | ''>('')
+  const [maxBytes, setMaxBytes] = useState(20 * 1024 * 1024)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [file, setFile] = useState<File>()
+  const [title, setTitle] = useState('')
+  const [author, setAuthor] = useState('')
+  const [edition, setEdition] = useState('')
+  const [language, setLanguage] = useState('')
+  const [fileKey, setFileKey] = useState(0)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    api<{ max_bytes: number }>('/books/settings').then(value => { if (active) setMaxBytes(value.max_bytes) }).catch(() => undefined)
+    return () => { active = false }
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const params = new URLSearchParams()
+    if (query) params.set('query', query)
+    if (format) params.set('format', format)
+    async function refresh() {
+      try {
+        const [rows, book] = await Promise.all([
+          api<Book[]>(`/books?${params}`),
+          selected ? api<BookDetail>(`/books/${selected}`) : Promise.resolve(undefined),
+        ])
+        if (active) { setBooks(rows); setDetail(book) }
+      } catch (problem) { if (active) setError(message(problem)) }
+      if (active) timer = setTimeout(refresh, 2500)
+    }
+    void refresh()
+    return () => { active = false; clearTimeout(timer) }
+  }, [query, format, selected, revision])
+
+  async function upload() {
+    if (!file) return
+    setError(''); setNotice('')
+    if (file.size > maxBytes) { setError(bookErrors.book_size); return }
+    const form = new FormData()
+    form.append('file', file)
+    for (const [key, value] of Object.entries({ title, author, edition, language })) form.append(key, value)
+    setBusy(true)
+    try {
+      const response = await fetch('/api/books', { method: 'POST', body: form })
+      const data = await response.json()
+      if (!response.ok) throw new ApiError(data.error?.message ?? 'Не удалось загрузить книгу.', response.status, data.error?.code)
+      setSelected(data.book.id)
+      setNotice(data.duplicate ? 'Такая книга уже есть в библиотеке.' : 'Книга поставлена в очередь.')
+      setFile(undefined); setFileKey(key => key + 1)
+      setTitle(''); setAuthor(''); setEdition(''); setLanguage('')
+      setRevision(value => value + 1)
+    } catch (problem) { setError(message(problem)) }
+    finally { setBusy(false) }
+  }
+
+  function changed(book?: BookDetail) {
+    if (book) setDetail(book)
+    else { setSelected(undefined); setDetail(undefined); setNotice('Книга удалена.') }
+    setRevision(value => value + 1)
+  }
+
+  return <section className="library">
+    <h2>Библиотека</h2>
+    {error && <p role="alert">{error}</p>}
+    {notice && <p role="status">{notice}</p>}
+    <div className="library-layout">
+      <aside>
+        <form className="library-form" onSubmit={event => { event.preventDefault(); void upload() }}>
+          <h3>Загрузить книгу</h3>
+          <label>Файл TXT, EPUB или PDF<input key={fileKey} type="file" accept=".txt,.epub,.pdf" required onChange={event => setFile(event.target.files?.[0])} /></label>
+          <small>До {Math.floor(maxBytes / 1024 / 1024)} МиБ</small>
+          <label>Название<input required maxLength={300} value={title} onChange={event => setTitle(event.target.value)} /></label>
+          <label>Автор<input required maxLength={300} value={author} onChange={event => setAuthor(event.target.value)} /></label>
+          <label>Издание<input maxLength={300} value={edition} onChange={event => setEdition(event.target.value)} /></label>
+          <label>Язык<input maxLength={40} value={language} onChange={event => setLanguage(event.target.value)} /></label>
+          <button disabled={busy || !file}>Загрузить</button>
+        </form>
+        <h3>Книги</h3>
+        <div className="library-form">
+          <label>Поиск по названию или автору<input value={query} maxLength={300} onChange={event => setQuery(event.target.value)} /></label>
+          <label>Формат<select value={format} onChange={event => setFormat(event.target.value as BookFormat | '')}>
+            <option value="">Все форматы</option>{(['txt', 'epub', 'pdf'] as const).map(value => <option key={value} value={value}>{value.toUpperCase()}</option>)}
+          </select></label>
+        </div>
+        {books.length ? <ul className="library-list">{books.map(book => <li key={book.id}>
+          <button aria-pressed={selected === book.id} onClick={() => { setSelected(book.id); setDetail(undefined); setError('') }}>
+            <strong>{book.title}</strong><span>{book.author} · {book.format.toUpperCase()} · {statusLabels[book.status]}</span>
+          </button>
+        </li>)}</ul> : <p>Книг по выбранным условиям нет.</p>}
+      </aside>
+      {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed} />}
+    </div>
+  </section>
+}
+
+function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDetail) => void }) {
+  const [editing, setEditing] = useState(false)
+  const [fields, setFields] = useState({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' })
+  const [section, setSection] = useState<Section>()
+  const [part, setPart] = useState<SectionText>()
+  const [error, setError] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  async function action(run: () => Promise<void>) {
+    setBusy(true); setError('')
+    try { await run() } catch (problem) { setError(message(problem)) }
+    finally { setBusy(false) }
+  }
+  function read(next: Section, offset = 0) {
+    void action(async () => {
+      const result = await api<SectionText>(`/books/${book.id}/sections/${next.id}?offset=${offset}`)
+      setSection(next); setPart(result)
+    })
+  }
+  return <article className="library-card">
+    <h3>{book.title}</h3>
+    <p>{book.author} · {book.format.toUpperCase()} · {statusLabels[book.status]}</p>
+    <p>{book.original_name} · {book.size_bytes} байт</p>
+    {Object.keys(book.source_metadata).length > 0 && <details>
+      <summary>Метаданные исходного файла</summary>
+      {Object.entries(book.source_metadata).map(([key, value]) => <p key={key}>{key} · {value}</p>)}
+    </details>}
+    {book.error_code && <p role="alert">{bookErrors[book.error_code] ?? 'Не удалось обработать книгу.'}</p>}
+    {error && <p role="alert">{error}</p>}
+    {editing ? <form className="library-form" onSubmit={event => {
+      event.preventDefault()
+      void action(async () => {
+        changed(await api<BookDetail>(`/books/${book.id}`, { method: 'PATCH', body: { ...fields, version: book.version } }))
+        setEditing(false)
+      })
+    }}>
+      {(['title', 'author', 'edition', 'language'] as const).map((key, index) => <label key={key}>
+        {['Название', 'Автор', 'Издание', 'Язык'][index]}<input required={index < 2} maxLength={key === 'language' ? 40 : 300}
+          value={fields[key]} onChange={event => setFields({ ...fields, [key]: event.target.value })} />
+      </label>)}
+      <button disabled={busy}>Сохранить</button><button type="button" onClick={() => setEditing(false)}>Отмена</button>
+    </form> : <button onClick={() => {
+      setFields({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' }); setEditing(true)
+    }}>Редактировать метаданные</button>}
+    <div className="library-actions">
+      <button disabled={busy || !['ready', 'failed'].includes(book.status)} onClick={() => void action(async () => {
+        changed(await api<BookDetail>(`/books/${book.id}/reprocess`, { method: 'POST' })); setPart(undefined)
+      })}>Повторить обработку</button>
+      <button disabled={busy} onClick={() => setConfirm(true)}>Удалить книгу</button>
+    </div>
+    {confirm && <div><p>Удалить оригинал и извлечённый текст?</p>
+      <button disabled={busy} onClick={() => void action(async () => {
+        await api<void>(`/books/${book.id}`, { method: 'DELETE' }); changed()
+      })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>
+    </div>}
+    {book.status === 'ready' && <>
+      <h4>Структура</h4>
+      <ol className="library-list">{book.sections.map(row => <li key={row.id}>
+        <button aria-pressed={section?.id === row.id} onClick={() => read(row)}>
+          {row.page_number ? `Страница ${row.page_number}` : row.heading || `Раздел ${row.position + 1}`}
+        </button>
+      </li>)}</ol>
+      {part && section && <section aria-label="Текст раздела">
+        <h4>{section.page_number ? `Страница ${section.page_number}` : section.heading || `Раздел ${section.position + 1}`}</h4>
+        <p>Позиция {part.offset} из {part.chars}</p>
+        <pre className="library-text">{part.content}</pre>
+        <div className="library-actions">
+          <button disabled={busy || part.offset === 0} onClick={() => read(section, Math.max(0, part.offset - 12000))}>Назад</button>
+          <button disabled={busy || part.offset + Array.from(part.content).length >= part.chars}
+            onClick={() => read(section, part.offset + Array.from(part.content).length)}>Далее</button>
+        </div>
+      </section>}
+    </>}
+  </article>
+}

@@ -12,7 +12,7 @@ JOB_FIELDS = """j.id, j.type, j.status, j.attempts, j.max_attempts, j.progress,
 
 def query_jobs(conn, owner: UUID, job_id: UUID | None = None):
     base = f"""SELECT {JOB_FIELDS} FROM jobs j LEFT JOIN job_results r
-                  ON (r.owner_id, r.job_id) = (j.owner_id, j.id) WHERE j.owner_id = %s"""
+                  ON (r.owner_id, r.job_id) = (j.owner_id, j.id) WHERE j.owner_id = %s AND j.type='demo'"""
     if job_id is None:
         return conn.execute(f"{base} ORDER BY j.created_at DESC, j.id", (owner,)).fetchall()
     row = conn.execute(f"{base} AND j.id = %s", (owner, job_id)).fetchone()
@@ -117,6 +117,13 @@ def claim_job(db: Database):
                WHERE id IN (SELECT id FROM jobs WHERE status = 'running' AND attempts >= max_attempts
                    AND lease_expires_at <= clock_timestamp() FOR UPDATE SKIP LOCKED)""",
         )
+        conn.execute("""UPDATE books b SET status='failed',error_code='job_interrupted',
+                        version=b.version+1,updated_at=clock_timestamp()
+                        FROM book_jobs bj JOIN jobs j ON (j.owner_id,j.id)=(bj.owner_id,bj.job_id)
+                        WHERE (b.owner_id,b.id)=(bj.owner_id,bj.book_id)
+                        AND b.status IN ('queued','processing') AND j.status='failed' AND j.error_code='job_interrupted'
+                        AND NOT EXISTS (SELECT 1 FROM book_jobs newer JOIN jobs nj ON (nj.owner_id,nj.id)=(newer.owner_id,newer.job_id)
+                            WHERE (newer.owner_id,newer.book_id)=(bj.owner_id,bj.book_id) AND nj.created_at > j.created_at)""")
         return conn.execute(
             """WITH candidate AS (
                    SELECT id, owner_id FROM jobs WHERE attempts < max_attempts AND (
@@ -126,7 +133,7 @@ def claim_job(db: Database):
                UPDATE jobs j SET status = 'running', attempts = j.attempts + 1, lease_id = %s,
                    lease_expires_at = clock_timestamp() + (%s * interval '1 second'), updated_at = clock_timestamp()
                FROM candidate c WHERE (j.owner_id, j.id) = (c.owner_id, c.id)
-               RETURNING j.id, j.owner_id, j.params, j.lease_id, j.attempts, j.progress, j.checkpoint""",
+               RETURNING j.id, j.owner_id, j.type, j.params, j.lease_id, j.attempts, j.progress, j.checkpoint""",
             (uuid4(), db.settings.job_lease_seconds),
         ).fetchone()
 
@@ -137,6 +144,15 @@ CURRENT_LEASE = """owner_id = %s AND id = %s AND lease_id = %s AND status = 'run
 
 def lease_params(claim: dict) -> tuple:
     return claim["owner_id"], claim["id"], claim["lease_id"]
+
+
+def renew_lease(db: Database, claim: dict) -> bool:
+    with db.connect() as conn:
+        return conn.execute(
+            f"""UPDATE jobs SET lease_expires_at=clock_timestamp()+(%s * interval '1 second')
+                WHERE {CURRENT_LEASE} RETURNING id""",
+            (db.settings.job_lease_seconds, *lease_params(claim)),
+        ).fetchone() is not None
 
 
 def save_step(db: Database, claim: dict, step: int, state: dict) -> bool:

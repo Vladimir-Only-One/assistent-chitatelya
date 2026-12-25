@@ -17,6 +17,7 @@ from .dependencies import get_database, local_profile, owner_id
 from .errors import Problem, problem_response
 from .interests_api import router as interests_router
 from .interview_api import router as interview_router
+from .books_api import router as books_router
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
@@ -58,7 +59,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.state.interview_model = (interview_provider if interview_provider is not None else
         OpenAIInterview(OpenAIResponses(settings)) if settings.interview_provider == "openai" else FixtureInterview())
     app.state.private_interviews = PrivateSessions()
-    app.add_middleware(LocalRequests, origin=settings.app_origin)
+    app.add_middleware(LocalRequests, origin=settings.app_origin, book_max_bytes=settings.book_max_bytes)
 
     def handle_problem(code: str) -> Callable:
         async def handler(request: Request, _error: Exception):
@@ -84,6 +85,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(interests_router)
     app.include_router(portrait_router)
     app.include_router(interview_router)
+    app.include_router(books_router)
 
     @app.get("/api/health")
     def health():

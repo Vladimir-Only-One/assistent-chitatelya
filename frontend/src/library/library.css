@@ -1,0 +1,12 @@
+.library-layout { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2.5fr); gap: 1rem; align-items: start; }
+.library-layout > aside, .library-card { border: 1px solid #d5dadf; border-radius: .65rem; padding: 1rem; min-width: 0; }
+.library-form { display: grid; gap: .65rem; }
+.library-form label { display: grid; gap: .3rem; min-width: 0; }
+.library-form input, .library-form select { width: 100%; padding: .5rem; font: inherit; }
+.library-list { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.library-list button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.library-list span { display: block; }
+.library-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .8rem; }
+.library-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 65vh; overflow: auto; }
+.library [role="alert"] { color: #962e2b; }
+@media (max-width: 760px) { .library-layout { grid-template-columns: minmax(0, 1fr); } }

@@ -12,10 +12,11 @@ MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 class LocalRequests:
-    def __init__(self, app, origin: str):
+    def __init__(self, app, origin: str, book_max_bytes: int = 20 * 1024 * 1024):
         self.app = app
         self.origin = origin
         self.host = urlsplit(origin).netloc
+        self.book_body_limit = book_max_bytes + 65536
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -58,12 +59,16 @@ class LocalRequests:
                 if message["type"] == "http.disconnect":
                     return
                 body.extend(message.get("body", b""))
-                if len(body) > MAX_BODY_BYTES:
+                if len(body) > (self.book_body_limit if scope["path"] == "/api/books" and method == "POST" else MAX_BODY_BYTES):
                     await reject("body_too_large")
                     return
                 if not message.get("more_body", False):
                     break
-            if body and headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            allowed = content_type == "application/json" or (
+                scope["path"] == "/api/books" and method == "POST" and content_type == "multipart/form-data"
+            )
+            if body and not allowed:
                 await reject("invalid_request")
                 return
 

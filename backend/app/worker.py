@@ -1,14 +1,37 @@
 import logging
+from threading import Event, Thread
 from time import sleep
 from uuid import UUID, uuid4
 
 import psycopg
 
 from .config import Settings
+from . import books
 from .db import Database, schema_ready
-from .jobs import claim_job, fail_job, heartbeat, publish, save_step
+from .jobs import claim_job, fail_job, heartbeat, publish, renew_lease, save_step
 
 LOGGER = logging.getLogger("reader.worker")
+
+
+def run_book(db, worker_id, claim):
+    stopped = Event()
+
+    def keep_alive():
+        while not stopped.wait(max(0.5, db.settings.job_lease_seconds / 3)):
+            try:
+                if not renew_lease(db, claim):
+                    return
+                heartbeat(db, worker_id)
+            except psycopg.Error:
+                return
+
+    renewal = Thread(target=keep_alive, daemon=True)
+    renewal.start()
+    try:
+        books.process(db, claim)
+    finally:
+        stopped.set()
+        renewal.join()
 
 
 def run_demo(db: Database, worker_id: UUID, claim: dict):
@@ -47,12 +70,18 @@ def main() -> None:
                     claim = claim_job(db)
                     if claim is not None:
                         try:
-                            run_demo(db, worker_id, claim)
+                            if claim["type"] == "book":
+                                run_book(db, worker_id, claim)
+                            else:
+                                run_demo(db, worker_id, claim)
                         except psycopg.Error:
                             raise
                         except Exception:
                             LOGGER.error("job_failed job_id=%s", claim["id"])
-                            fail_job(db, claim, "job_error")
+                            if claim["type"] == "book":
+                                books.fail_claim(db, claim)
+                            else:
+                                fail_job(db, claim, "job_error")
                 sleep(settings.worker_poll_seconds)
             except psycopg.Error:
                 LOGGER.warning("database_unavailable")

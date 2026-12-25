@@ -191,7 +191,7 @@ try {
     if ('worker' -notin $active) {
         $workerEnvironment = $serverEnvironment.Clone()
         if (Test-Path -LiteralPath $dotenv) {
-            $jobSettings = @('JOB_LEASE_SECONDS', 'WORKER_POLL_SECONDS', 'WORKER_STALE_SECONDS', 'DEMO_STEP_SECONDS')
+            $jobSettings = @('JOB_LEASE_SECONDS', 'WORKER_POLL_SECONDS', 'WORKER_STALE_SECONDS', 'DEMO_STEP_SECONDS', 'BOOK_STORAGE_DIR', 'BOOK_MAX_BYTES')
             $export = 'import json,sys; from dotenv import dotenv_values; d=dotenv_values(sys.argv[1]); print(json.dumps({k:d[k] for k in sys.argv[2:] if d.get(k) is not None}))'
             $settingsJson = & $python -c $export $dotenv @jobSettings
             if ($LASTEXITCODE -ne 0) { throw 'Could not read the worker settings.' }
