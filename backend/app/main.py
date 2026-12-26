@@ -35,6 +35,7 @@ from .llm import LLM, OpenAIResponses, FixtureTechnical
 from .portrait_api import router as portrait_router
 from .portrait_retrospective_api import router as portrait_retrospective_router
 from .intellectual_history_api import router as intellectual_history_router
+from .quality_comparison_api import router as quality_comparison_router
 from .security import LocalRequests
 
 
@@ -107,6 +108,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(portrait_router)
     app.include_router(portrait_retrospective_router)
     app.include_router(intellectual_history_router)
+    app.include_router(quality_comparison_router)
     app.include_router(interview_router)
     app.include_router(books_router)
     app.include_router(work_router)
