@@ -326,8 +326,12 @@ def delete(db: Database, owner: UUID, item_id: UUID, version: int):
 
 
 def delete_locked(conn, owner: UUID, item_id: UUID, version: int):
+    from .discussion import erase_for_essays
     item = detail(conn, owner, item_id)
     check_version(item, version)
+    essays = conn.execute("SELECT essay_id FROM reading_context WHERE owner_id=%s AND item_id=%s",
+                          (owner, item_id)).fetchall()
+    erase_for_essays(conn, owner, [row["essay_id"] for row in essays])
     neighbors = {link["to_id"] if link["from_id"] == item_id else link["from_id"] for link in item["links"]}
     previous = {other: redact_links(snapshot(detail(conn, owner, other)), item_id) for other in neighbors}
     conn.execute("DELETE FROM portrait_items WHERE owner_id = %s AND id = %s", (owner, item_id))

@@ -52,7 +52,7 @@ export function PortraitDetail({ item, topics, items, onOpen, onEdit, onSave, on
   }
 
   function remove() {
-    if (!window.confirm('Удалить элемент портрета, его историю, основания и связи? Связанные персональные эссе также будут удалены.')) return
+    if (!window.confirm('Удалить элемент портрета, его историю, основания и связи? Связанные эссе, обсуждения и размышления также будут удалены.')) return
     void perform(async () => {
       await api<void>(`${base}?version=${item.version}`, { method: 'DELETE' })
       onDelete()

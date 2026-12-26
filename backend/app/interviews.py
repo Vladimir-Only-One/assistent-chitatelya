@@ -9,11 +9,12 @@ from . import dialogs, portrait
 from .db import Database, consume_request, lock_owner
 from .errors import Problem
 from .interview_context import bounded_messages, decide_topic, interview_context, opening
-from .interview_model import Result, Usage, generate
+from .interview_model import FixtureInterview, OpenAIInterview, Result, Usage, generate
 from .portrait_contracts import EditPortrait, NewPortrait
 
 
-SESSION_FIELDS = "id, mode, use_portrait, goal, opening, status, state, version, created_at, updated_at"
+SESSION_FIELDS = """id, mode, use_portrait, goal, opening, status, state, version, created_at, updated_at,
+    EXISTS (SELECT 1 FROM discussion_links l WHERE (l.owner_id,l.session_id)=(interview_sessions.owner_id,interview_sessions.id)) AS is_discussion"""
 OP_FIELDS = """id, request_key, message_id, retry_of, status, error_code, correlation_id, model,
               input_tokens, output_tokens, total_tokens, duration_ms, created_at"""
 
@@ -55,19 +56,22 @@ def list_sessions(db, owner):
 def create(db, owner, fields):
     with db.connect() as conn:
         lock_owner(conn, owner)
-        consume_request(conn, owner, "dialogs", 12)
-        session_id = uuid4()
-        use_portrait = fields.use_portrait if fields.use_portrait is not None else fields.mode == "interview"
-        values = {"mode": fields.mode, "use_portrait": use_portrait, "goal": fields.goal or None}
-        pool = interview_context(conn, owner, values)
-        conn.execute("INSERT INTO dialogs (id, owner_id, title, purpose) VALUES (%s,%s,%s,'interview')",
-                     (session_id, owner, "Интервью" if fields.mode == "interview" else "Свободная беседа"))
-        conn.execute(
-            """INSERT INTO interview_sessions (id, owner_id, mode, use_portrait, goal, opening)
-               VALUES (%s,%s,%s,%s,%s,%s)""", (session_id, owner, fields.mode, use_portrait, values["goal"], opening(values, pool)),
-        )
-        return view(conn, owner, session_row(conn, owner, session_id))
+        return create_locked(conn, owner, fields)
 
+
+def create_locked(conn, owner, fields):
+    consume_request(conn, owner, "dialogs", 12)
+    session_id = uuid4()
+    use_portrait = fields.use_portrait if fields.use_portrait is not None else fields.mode == "interview"
+    values = {"mode": fields.mode, "use_portrait": use_portrait, "goal": fields.goal or None}
+    pool = interview_context(conn, owner, values)
+    conn.execute("INSERT INTO dialogs (id, owner_id, title, purpose) VALUES (%s,%s,%s,'interview')",
+                 (session_id, owner, "Интервью" if fields.mode == "interview" else "Свободная беседа"))
+    conn.execute(
+        """INSERT INTO interview_sessions (id, owner_id, mode, use_portrait, goal, opening)
+           VALUES (%s,%s,%s,%s,%s,%s)""", (session_id, owner, fields.mode, use_portrait, values["goal"], opening(values, pool)),
+    )
+    return view(conn, owner, session_row(conn, owner, session_id))
 
 def read(db, owner, session_id):
     with db.connect() as conn:
@@ -81,13 +85,20 @@ def change_status(db, owner, session_id, status):
     with db.connect() as conn:
         lock_owner(conn, owner)
         row = session_row(conn, owner, session_id)
-        if row["status"] != status:
-            conn.execute("UPDATE interview_sessions SET status=%s, version=version+1, updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s",
-                         (status, owner, session_id))
-        if status == "paused":
-            conn.execute("""UPDATE llm_operations SET status='failed', error_code='interview_paused', finished_at=clock_timestamp()
-                          WHERE owner_id=%s AND dialog_id=%s AND status='pending'""", (owner, session_id))
-        return view(conn, owner, session_row(conn, owner, session_id))
+        if row["status"] == "completed":
+            raise Problem("interview_completed")
+        return set_status_locked(conn, owner, session_id, row, status)
+
+
+def set_status_locked(conn, owner, session_id, row, status):
+    if row["status"] != status:
+        conn.execute("UPDATE interview_sessions SET status=%s, version=version+1, updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s",
+                     (status, owner, session_id))
+    if status in ("paused", "completed"):
+        code = "interview_completed" if status == "completed" else "interview_paused"
+        conn.execute("""UPDATE llm_operations SET status='failed', error_code=%s, finished_at=clock_timestamp()
+                      WHERE owner_id=%s AND dialog_id=%s AND status='pending'""", (code, owner, session_id))
+    return view(conn, owner, session_row(conn, owner, session_id))
 
 
 def topic_decision(db, owner, session_id, fields):
@@ -99,6 +110,8 @@ def topic_decision(db, owner, session_id, fields):
             raise Problem("interview_version_conflict", current_version=row["version"])
         if row["status"] == "paused":
             raise Problem("interview_paused")
+        if row["status"] == "completed":
+            raise Problem("interview_completed")
         if row["mode"] != "interview" or pending(conn, owner, session_id):
             raise Problem("conflict")
         state = row["state"]
@@ -133,6 +146,8 @@ def reserve(db, owner, session_id, fields, correlation):
             return old["id"], None
         if row["status"] == "paused":
             raise Problem("interview_paused")
+        if row["status"] == "completed":
+            raise Problem("interview_completed")
         if row["state"].get("pending"):
             raise Problem("interview_permission_pending")
         if pending(conn, owner, session_id):
@@ -160,12 +175,27 @@ def reserve(db, owner, session_id, fields, correlation):
         stream = [entry for entry in messages(conn, owner, session_id, recent=True) if entry["turn"] <= message["turn"]]
         if not any(entry["id"] == message["id"] for entry in stream):
             stream.append({**message, "role": "user"})
-        return operation["id"], (row, message, bounded_messages(stream, db.settings.chat_history_chars), interview_context(conn, owner, row, message["content"]))
+        from .discussion import context_for
+        context = interview_context(conn, owner, row, message["content"])
+        discussion = context_for(conn, owner, session_id)
+        if discussion:
+            context["discussion"] = discussion
+        return operation["id"], (row, message, bounded_messages(stream, db.settings.chat_history_chars), context)
 
 
 def add_candidates(conn, owner, session_id, candidates):
     for candidate in candidates:
         evidence = sorted(str(value) for value in candidate.evidence_ids)
+        if conn.execute("SELECT 1 FROM discussion_links WHERE owner_id=%s AND session_id=%s", (owner, session_id)).fetchone():
+            previous = conn.execute("""SELECT c.proposal, array_agg(e.message_id::text) AS evidence
+                FROM interview_candidates c JOIN interview_candidate_evidence e
+                  ON (e.owner_id,e.session_id,e.candidate_id)=(c.owner_id,c.session_id,c.id)
+                WHERE c.owner_id=%s AND c.session_id=%s GROUP BY c.id,c.proposal""", (owner, session_id)).fetchall()
+            normalized = " ".join(candidate.content.casefold().split())
+            if any(" ".join(row["proposal"]["content"].casefold().split()) == normalized
+                   and row["proposal"]["target_id"] == (str(candidate.target_id) if candidate.target_id else None)
+                   and set(evidence) <= set(row["evidence"]) for row in previous):
+                continue
         identity = "|".join([candidate.kind, str(candidate.target_id or ""), *evidence])
         key = hashlib.sha256(identity.encode()).hexdigest()
         inserted = conn.execute(
@@ -219,7 +249,8 @@ def send(db, provider, owner, session_id, fields, correlation):
         started = monotonic()
         result, failure = None, None
         try:
-            result = generate(provider, usage, row, stream, context)
+            selected_provider = FixtureInterview() if context.get("discussion") and isinstance(provider, OpenAIInterview) else provider
+            result = generate(selected_provider, usage, row, stream, context)
         except Problem as error:
             failure = error.code
         finish(db, owner, session_id, operation_id, message, result, usage, failure, round((monotonic() - started) * 1000))

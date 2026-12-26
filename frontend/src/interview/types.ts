@@ -16,7 +16,8 @@ export interface Session {
   goal: string | null
   opening: string
   use_portrait: boolean
-  status: 'active' | 'paused'
+  status: 'active' | 'paused' | 'completed'
+  is_discussion?: boolean
   version: number
   updated_at: string
   pending_permission: Topic | null

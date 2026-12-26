@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
+import { SelectionActions } from '../discussion/Discussion'
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
@@ -24,7 +25,7 @@ const labels: Record<string, string> = { meaning: 'Смысл', interpretation: 
 const origins: Record<string, string> = { direct_statement: 'Прямое высказывание', observation: 'Наблюдение',
   hypothesis: 'Гипотеза', unconfirmed: 'Не подтверждено', confirmed: 'Подтверждено', rejected: 'Отклонено' }
 
-export function ReadingPanel({ bookId, openSource }: { bookId: string; openSource: (section: string, offset: number) => void }) {
+export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: string; openSource: (section: string, offset: number) => void; initialEssay?: string }) {
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState('')
   const [goal, setGoal] = useState('')
@@ -34,7 +35,7 @@ export function ReadingPanel({ bookId, openSource }: { bookId: string; openSourc
   const [selected, setSelected] = useState<string[]>([])
   const [essays, setEssays] = useState<Essay[]>([])
   const [essay, setEssay] = useState<Essay>()
-  const [essayId, setEssayId] = useState('')
+  const [essayId, setEssayId] = useState(initialEssay ?? '')
   const [hidden, setHidden] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -147,9 +148,11 @@ export function ReadingPanel({ bookId, openSource }: { bookId: string; openSourc
             event.target.checked ? old.filter(k => k !== key) : [...old, key])} />{label}</label>)}</fieldset>
         {essay.result.paragraphs.map((paragraph, index) => <section key={index} className="reading-paragraph">
           <p>{paragraph.text}</p>
+          <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: null }} />
           <div className="reading-notes">
             {essay.result!.notes.filter(note => note.paragraph === index && !hidden.includes(note.kind)).map((note, i) =>
               <aside key={i}><strong>{labels[note.kind]} · {note.provenance}</strong><p>{note.text}</p>
+                <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: essay.result!.notes.indexOf(note) }} />
                 {note.quote && <q>{note.quote}</q>}{note.translation && <p>Перевод: {note.translation}</p>}
                 {note.chunk_id && <button onClick={() => openChunk(note.chunk_id!, note.quote)}>Открыть источник</button>}
               </aside>)}
@@ -160,7 +163,7 @@ export function ReadingPanel({ bookId, openSource }: { bookId: string; openSourc
         <a href={`/api${base}/${essay.id}/markdown`} download>Экспорт Markdown</a>
         <button onClick={() => window.print()}>Печать</button>
       </>}
-      {confirm ? <p>Удалить это эссе? <button disabled={busy} onClick={() => void action(async () => {
+      {confirm ? <p>Удалить эссе, связанные обсуждения и сохранённые записи? <button disabled={busy} onClick={() => void action(async () => {
         await api<void>(`${base}/${essay.id}`, { method: 'DELETE' }); revision.current++
         setEssayId(''); setEssay(undefined); setConfirm(false); setEssays(old => old.filter(e => e.id !== essay.id))
       })}>Подтвердить удаление эссе</button> <button onClick={() => setConfirm(false)}>Отмена</button></p> :

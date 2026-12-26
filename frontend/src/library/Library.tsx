@@ -9,9 +9,9 @@ function message(error: unknown) {
   return error instanceof ApiError ? bookErrors[error.code ?? ''] ?? error.message : errorText(error)
 }
 
-export function Library() {
+export function Library({ source }: { source?: { book: string; essay: string } }) {
   const [books, setBooks] = useState<Book[]>([])
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(source?.book)
   const [detail, setDetail] = useState<BookDetail>()
   const [query, setQuery] = useState('')
   const [format, setFormat] = useState<BookFormat | ''>('')
@@ -109,12 +109,13 @@ export function Library() {
           </button>
         </li>)}</ul> : <p>Книг по выбранным условиям нет.</p>}
       </aside>
-      {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed} />}
+      {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed}
+        initialEssay={source?.book === detail.id ? source.essay : undefined} />}
     </div>
   </section>
 }
 
-function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDetail) => void }) {
+function BookCard({ book, changed, initialEssay }: { book: BookDetail; changed: (book?: BookDetail) => void; initialEssay?: string }) {
   const [editing, setEditing] = useState(false)
   const [fields, setFields] = useState({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' })
   const [section, setSection] = useState<Section>()
@@ -170,7 +171,7 @@ function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDe
       })}>Повторить обработку</button>
       <button disabled={busy} onClick={() => setConfirm(true)}>Удалить книгу</button>
     </div>
-    {confirm && <div><p>Удалить оригинал, извлечённый текст, анализ и все связанные эссе?</p>
+    {confirm && <div><p>Удалить оригинал, извлечённый текст, анализ, связанные эссе, обсуждения и размышления?</p>
       <button disabled={busy} onClick={() => void action(async () => {
         await api<void>(`/books/${book.id}`, { method: 'DELETE' }); changed()
       })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>
@@ -180,7 +181,7 @@ function BookCard({ book, changed }: { book: BookDetail; changed: (book?: BookDe
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />
-      <ReadingPanel bookId={book.id} openSource={(id, offset) => {
+      <ReadingPanel bookId={book.id} initialEssay={initialEssay} openSource={(id, offset) => {
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />

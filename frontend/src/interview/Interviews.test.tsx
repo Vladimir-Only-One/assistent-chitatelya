@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Candidates } from './Candidates'
-import { Interviews } from './Interviews'
-import type { Candidate, Session } from './types'
+import { Conversation, Interviews } from './Interviews'
+import type { Candidate, ConversationView, Session } from './types'
 
 const session: Session = {
   id: 'test-interview', mode: 'interview', use_portrait: true, goal: null, status: 'active', version: 1,
@@ -23,6 +24,36 @@ function connect(handler: (path: string, method: string, body: Record<string, un
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('завершает обсуждение отдельно от паузы и открывает сохранённую историю', async () => {
+  const initial: ConversationView = {
+    session: { ...session, is_discussion: true },
+    messages: [{ id: 'm', role: 'user', content: 'Моя реплика', turn: 1, operation_id: null, created_at: session.updated_at }],
+    operations: [],
+  }
+  const fetch = connect((path, method) => {
+    if (path.endsWith('/candidates')) return response([])
+    if (method === 'POST' && path.endsWith('/complete')) return response({ ...initial, session: { ...initial.session, status: 'completed' } })
+    if (method === 'POST' && path.endsWith('/reopen')) return response(initial)
+    return response({})
+  })
+  function Harness() {
+    const [view, setView] = useState(initial)
+    return <Conversation view={view} settings={{ ...settings, provider: 'fixture' }} show={setView}
+      remove={async () => {}} onGone={() => {}} />
+  }
+  render(<Harness />)
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить обсуждение' }))
+  await screen.findByText('Обсуждение завершено. История сохранена.')
+  expect(screen.getByText('Моя реплика')).toBeTruthy()
+  expect(screen.queryByLabelText('Ваша реплика')).toBeNull()
+  expect(fetch.mock.calls.some(([path]) => path.endsWith('/pause'))).toBe(false)
+  expect(fetch.mock.calls.some(([path]) => path === '/api/discussion/sessions/test-interview/complete')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть обсуждение' }))
+  await screen.findByLabelText('Ваша реплика')
+  expect(screen.getByText('Моя реплика')).toBeTruthy()
+  expect(fetch.mock.calls.some(([path]) => path === '/api/discussion/sessions/test-interview/reopen')).toBe(true)
+})
 
 it('требует подтвердить режим, выключает портрет по умолчанию в свободном режиме и закрывает приватный', async () => {
   const submitted: unknown[] = []

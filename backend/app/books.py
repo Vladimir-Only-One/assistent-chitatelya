@@ -163,6 +163,10 @@ def remove(db, owner, book_id):
                          (owner, book_id))
         raise
     with db.connect() as conn:
+        from .discussion import erase_for_book
+        from .db import lock_owner
+        lock_owner(conn, owner)
+        erase_for_book(conn, owner, book_id)
         conn.execute("DELETE FROM books WHERE owner_id=%s AND id=%s AND status='deleting'", (owner, book_id))
 
 
@@ -216,6 +220,8 @@ def process(db, claim):
         existing = conn.execute("""SELECT heading,page_number,content FROM book_sections
                                    WHERE owner_id=%s AND book_id=%s ORDER BY position""", (owner, book_id)).fetchall()
         if existing != sections:
+            from .discussion import erase_for_book
+            erase_for_book(conn, owner, book_id)
             conn.execute("""DELETE FROM jobs WHERE owner_id=%s AND type='work' AND id IN
                             (SELECT job_id FROM book_jobs WHERE owner_id=%s AND book_id=%s)""", (owner, owner, book_id))
             conn.execute("DELETE FROM work_runs WHERE owner_id=%s AND book_id=%s", (owner, book_id))

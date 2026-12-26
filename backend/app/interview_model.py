@@ -46,7 +46,12 @@ class FixtureInterview:
                           explanation="Связь с темами, которые вы отметили." if chosen else "Уточнить направление разговора.")
         elif role == "companion":
             plan = data.get("plan")
-            if not plan:
+            if data.get("mode") == "discussion":
+                turn = sum(m["role"] == "user" for m in data["messages"])
+                result = (dict(text="Вашу мысль можно сопоставить с исходным фрагментом.",
+                               question="Как вы сформулировали бы эту мысль иначе?") if turn == 1 else
+                          dict(text="Ваше уточнение можно сохранить отдельно от эссе. Можно продолжить или завершить обсуждение.", question=None))
+            elif not plan:
                 result = dict(text="Можно рассмотреть конкретный пример, связанный с вашей репликой.", question="Какой пример вы хотели бы обсудить?")
             elif plan["kind"] == "clarify":
                 result = dict(text="Начнём с ваших интересов.", question="Какие направления или конкретные вопросы вам сейчас интересны?")
@@ -83,7 +88,15 @@ class FixtureInterview:
         else:
             last = data["user_messages"][-1]
             result = dict(candidates=[])
-            if last["content"].casefold().startswith(("я считаю", "для меня", "мне важно")):
+            if last["content"].casefold().startswith("уточняю:") and data.get("targets"):
+                target = data["targets"][0]
+                content = last["content"].split(":", 1)[1].strip()
+                if content:
+                    result["candidates"] = [dict(kind=target["kind"], content=content[:1200], origin="direct_statement",
+                        evidence_ids=[last["id"]], conditions=None, valid_from=None, valid_until=None,
+                        clarification="Уточнение по прямой реплике пользователя.",
+                        target_id=target["id"], target_version=target["version"])]
+            elif last["content"].casefold().startswith(("я считаю", "для меня", "мне важно")):
                 result["candidates"] = [dict(kind="belief", content=last["content"][:1200], origin="direct_statement",
                     evidence_ids=[last["id"]], conditions=None, valid_from=None, valid_until=None, clarification=None,
                     target_id=None, target_version=None)]
@@ -133,6 +146,18 @@ def generate(provider: InterviewModel, usage: Usage, session: dict, messages: li
     state = dict(session.get("state", {}))
     discussed = state.get("discussed", [])
     user_rows = [message for message in messages if message["role"] == "user"]
+    if context.get("discussion"):
+        data = {"mode": "discussion", "messages": messages, "source_context": context["discussion"],
+                "portrait": context["portrait"], "plan": None, "sensitive_allowed": False}
+        answer = usage.read(provider, "companion", data)
+        analysis = usage.read(provider, "analyst", {"user_messages": user_rows, "messages": messages,
+                                                    "targets": context["portrait"]})
+        evidence = {UUID(message["id"]) for message in user_rows}
+        targets = {UUID(row["id"]): row["version"] for row in context["portrait"]}
+        if any(not set(item.evidence_ids) <= evidence or (item.target_id is not None and targets.get(item.target_id) != item.target_version)
+               for item in analysis.candidates):
+            raise Problem("interview_response_invalid")
+        return Result("\n\n".join(part for part in (answer.text, answer.question) if part), state, analysis.candidates)
     if mode != "interview":
         answer = usage.read(provider, "companion", {"mode": mode, "messages": messages, "goal": session["goal"],
                             "portrait": context["portrait"], "plan": None, "sensitive_allowed": False})

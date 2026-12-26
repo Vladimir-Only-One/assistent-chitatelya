@@ -133,11 +133,12 @@ export function Interviews() {
   </section>
 }
 
-function Conversation({ view, settings, show, remove, onGone }: {
+export function Conversation({ view, settings, show, remove, onGone, discussion = false }: {
   view: ConversationView; settings: InterviewSettings; show: (value: ConversationView) => void
-  remove: (session: Session) => Promise<void>; onGone: () => void
+  remove: (session: Session) => Promise<void>; onGone: () => void; discussion?: boolean
 }) {
   const { session, messages, operations } = view
+  const isDiscussion = discussion || !!session.is_discussion
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [topicNotice, setTopicNotice] = useState('')
@@ -210,7 +211,7 @@ function Conversation({ view, settings, show, remove, onGone }: {
     } catch (reason) {
       if (!mounted.current || cancelled.current) return
       problem(reason)
-      if (reason instanceof ApiError && reason.code && !['interview_paused', 'interview_session_gone'].includes(reason.code)) {
+      if (reason instanceof ApiError && reason.code && !['interview_paused', 'interview_completed', 'interview_session_gone'].includes(reason.code)) {
         try {
           const next = await api<ConversationView>(sessionPath(session))
           if (mounted.current && !cancelled.current) {
@@ -226,23 +227,26 @@ function Conversation({ view, settings, show, remove, onGone }: {
   async function change(suffix: string, action?: 'allow' | 'decline' | 'skip') {
     setMutating(true)
     setError('')
-    if (suffix === '/pause') cancelled.current = true
+    if (suffix === '/pause' || suffix === '/complete') cancelled.current = true
     try {
-      show(await api<ConversationView>(sessionPath(session, suffix), {
+      const path = suffix === '/complete' || suffix === '/reopen'
+        ? `/discussion/sessions/${session.id}${suffix}` : sessionPath(session, suffix)
+      show(await api<ConversationView>(path, {
         method: 'POST', ...(action ? { body: { decision: action, version: session.version } } : {}),
       }))
       if (action) setTopicNotice(action === 'allow' ? 'Тема разрешена. Отправьте реплику, чтобы продолжить.' :
         'Тема пропущена. Отправьте реплику о том, что хотите обсудить.')
     } catch (reason) {
-      if (suffix === '/pause') cancelled.current = false
+      if (suffix === '/pause' || suffix === '/complete') cancelled.current = false
       problem(reason)
     }
     finally { setMutating(false) }
   }
 
   return <section className="interview-thread">
-    <h3>{modeLabels[session.mode]}</h3>
+    <h3>{isDiscussion ? 'Обсуждение эссе' : modeLabels[session.mode]}</h3>
     <p>{session.use_portrait ? 'Используется подходящий контекст из портрета.' : 'Контекст из портрета отключён.'} {session.status === 'paused' && 'Беседа на паузе.'}</p>
+    {session.status === 'completed' && <p role="status">Обсуждение завершено. История сохранена.</p>}
     {session.goal && <p>Цель · {session.goal}</p>}
     <ol className="interview-messages" aria-label="Реплики беседы">
       <li><strong>Собеседник</strong><p>{session.opening}</p></li>
@@ -250,32 +254,36 @@ function Conversation({ view, settings, show, remove, onGone }: {
         <strong>{message.role === 'user' ? 'Вы' : 'Собеседник'}</strong><p>{message.content}</p>
       </li>)}
     </ol>
-    {session.pending_permission && <div className="interview-actions">
+    {session.pending_permission && session.status !== 'completed' && <div className="interview-actions">
       <button disabled={mutating} onClick={() => void change('/topic', 'allow')}>Разрешить</button>
       <button disabled={mutating} onClick={() => void change('/topic', 'decline')}>Отказаться от темы</button>
     </div>}
     {topicNotice && <p role="status">{topicNotice}</p>}
     <form className="interview-form" onSubmit={event => { event.preventDefault(); void send() }}>
-      <label>Ваша реплика<textarea value={draft} maxLength={settings.max_chars} onChange={event => setDraft(event.target.value)} /></label>
+      {session.status !== 'completed' && <label>Ваша реплика<textarea value={draft} maxLength={settings.max_chars} onChange={event => setDraft(event.target.value)} /></label>}
       <div className="interview-actions">
-        <button type="submit" disabled={!ready || !draft.trim() ||
-          (!!failedOperation && messages.some(message => message.id === failedOperation.message_id && message.content === draft.trim()))}>Отправить</button>
-        {canRetry && <button type="button" disabled={!ready} onClick={() => void send(failure)}>Повторить запрос</button>}
-        {session.mode === 'interview' && session.current_topic && !session.pending_permission &&
+        {session.status !== 'completed' && <button type="submit" disabled={!ready || !draft.trim() ||
+          (!!failedOperation && messages.some(message => message.id === failedOperation.message_id && message.content === draft.trim()))}>Отправить</button>}
+        {session.status !== 'completed' && canRetry && <button type="button" disabled={!ready} onClick={() => void send(failure)}>Повторить запрос</button>}
+        {session.status !== 'completed' && session.mode === 'interview' && session.current_topic && !session.pending_permission &&
           <button type="button" disabled={!ready} onClick={() => void change('/topic', 'skip')}>Сменить тему</button>}
-        {session.mode !== 'private' && <button type="button" disabled={mutating}
+        {session.mode !== 'private' && session.status !== 'completed' && <button type="button" disabled={mutating}
           onClick={() => void change(session.status === 'paused' ? '/resume' : '/pause')}>
           {session.status === 'paused' ? 'Продолжить' : 'Пауза'}
         </button>}
+        {isDiscussion && session.status !== 'completed' && <button type="button" disabled={mutating}
+          onClick={() => void change('/complete')}>Завершить обсуждение</button>}
+        {isDiscussion && session.status === 'completed' && <button type="button" disabled={mutating}
+          onClick={() => void change('/reopen')}>Открыть обсуждение</button>}
         <button type="button" disabled={mutating} onClick={() => setConfirming(true)}>{session.mode === 'private' ? 'Завершить приватную беседу' : 'Удалить беседу'}</button>
       </div>
     </form>
     {(sending || pending) && session.status === 'active' && <p role="status">Ждём ответ собеседника…</p>}
     {error && <p role="alert">{error}</p>}
-    {!error && last?.status === 'failed' && <p role="alert">{errorLabels[last.error_code ?? ''] ?? 'Реплика осталась в истории. Можно повторить запрос или отправить новую.'}</p>}
+    {session.status !== 'completed' && !error && last?.status === 'failed' && <p role="alert">{errorLabels[last.error_code ?? ''] ?? 'Реплика осталась в истории. Можно повторить запрос или отправить новую.'}</p>}
     {confirming && <div className="interview-form">
       <p>{session.mode === 'private' ? 'Очистить приватную беседу?' :
-        'Удалить историю и кандидатов? Зависимые сведения портрета и связанные персональные эссе будут удалены.'}</p>
+        'Удалить историю и кандидатов? Зависимые сведения портрета, эссе, обсуждения и сохранённые записи могут быть удалены.'}</p>
       <div className="interview-actions">
         <button disabled={mutating} onClick={() => {
           cancelled.current = true

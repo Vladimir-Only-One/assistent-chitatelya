@@ -86,6 +86,7 @@ export function errorText(error: unknown): string {
 }
 
 export const errorLabels: Record<string, string> = {
+  interview_completed: 'Запрос прерван при завершении обсуждения. После открытия можно повторить его.',
   llm_not_configured: 'Укажите ключ и модель OpenAI в локальных настройках.',
   llm_auth: 'OpenAI отклонил учётные данные или доступ к модели.',
   llm_timeout: 'OpenAI не ответил вовремя. Запрос мог быть выполнен.',

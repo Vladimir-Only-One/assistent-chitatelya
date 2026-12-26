@@ -29,6 +29,10 @@ def restore_sources(conn, owner, item_id, values):
 
 def restore_item(conn, owner, item_id, snapshot):
     # Removing a source must also remove readings derived from its earlier portrait version.
+    from .discussion import erase_for_essays
+    essays = conn.execute("SELECT essay_id FROM reading_context WHERE owner_id=%s AND item_id=%s",
+                          (owner, item_id)).fetchall()
+    erase_for_essays(conn, owner, [row["essay_id"] for row in essays])
     conn.execute("""DELETE FROM reading_essays e USING reading_context c
                     WHERE (e.owner_id,e.id)=(c.owner_id,c.essay_id) AND c.owner_id=%s AND c.item_id=%s""",
                  (owner, item_id))
@@ -48,34 +52,39 @@ def restore_item(conn, owner, item_id, snapshot):
 
 
 def delete_session(db, owner, session_id):
-    from .reading import erase_dialog_readings
     with db.connect() as conn:
         lock_owner(conn, owner)
-        session_row(conn, owner, session_id)
-        erase_dialog_readings(conn, owner, session_id)
-        changes = conn.execute(
-            """SELECT p.id, max(v.version) = p.version AS discard_current
-               FROM portrait_interview_versions v JOIN portrait_items p ON (p.owner_id,p.id)=(v.owner_id,v.item_id)
-               WHERE v.owner_id=%s AND v.session_id=%s GROUP BY p.id,p.version""", (owner, session_id),
-        ).fetchall()
-        conn.execute(
-            """DELETE FROM portrait_history h USING portrait_interview_versions v
-               WHERE v.owner_id=%s AND v.session_id=%s AND (h.owner_id,h.item_id,h.version)=(v.owner_id,v.item_id,v.version)""",
-            (owner, session_id),
-        )
-        discarded = []
-        for item in changes:
-            if not item["discard_current"]:
-                continue
-            independent = conn.execute(
-                "SELECT current FROM portrait_history WHERE owner_id=%s AND item_id=%s ORDER BY version DESC LIMIT 1",
-                (owner, item["id"]),
-            ).fetchone()
-            if independent is None:
-                discarded.append(item["id"])
-            else:
-                restore_item(conn, owner, item["id"], independent["current"])
-        for item_id in discarded:
-            version = portrait.get_item(conn, owner, item_id)["version"]
-            portrait.delete_locked(conn, owner, item_id, version)
-        conn.execute("DELETE FROM dialogs WHERE owner_id=%s AND id=%s AND purpose='interview'", (owner, session_id))
+        delete_session_locked(conn, owner, session_id)
+
+
+def delete_session_locked(conn, owner, session_id):
+    from .reading import erase_dialog_readings
+    session_row(conn, owner, session_id)
+    conn.execute("DELETE FROM discussion_links WHERE owner_id=%s AND session_id=%s", (owner, session_id))
+    erase_dialog_readings(conn, owner, session_id)
+    changes = conn.execute(
+        """SELECT p.id, max(v.version) = p.version AS discard_current
+           FROM portrait_interview_versions v JOIN portrait_items p ON (p.owner_id,p.id)=(v.owner_id,v.item_id)
+           WHERE v.owner_id=%s AND v.session_id=%s GROUP BY p.id,p.version""", (owner, session_id),
+    ).fetchall()
+    conn.execute(
+        """DELETE FROM portrait_history h USING portrait_interview_versions v
+           WHERE v.owner_id=%s AND v.session_id=%s AND (h.owner_id,h.item_id,h.version)=(v.owner_id,v.item_id,v.version)""",
+        (owner, session_id),
+    )
+    discarded = []
+    for item in changes:
+        if not item["discard_current"]:
+            continue
+        independent = conn.execute(
+            "SELECT current FROM portrait_history WHERE owner_id=%s AND item_id=%s ORDER BY version DESC LIMIT 1",
+            (owner, item["id"]),
+        ).fetchone()
+        if independent is None:
+            discarded.append(item["id"])
+        else:
+            restore_item(conn, owner, item["id"], independent["current"])
+    for item_id in discarded:
+        version = portrait.get_item(conn, owner, item_id)["version"]
+        portrait.delete_locked(conn, owner, item_id, version)
+    conn.execute("DELETE FROM dialogs WHERE owner_id=%s AND id=%s AND purpose='interview'", (owner, session_id))

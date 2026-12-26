@@ -144,21 +144,30 @@ def detail(db, owner, book, essay):
 
 def remove(db, owner, book, essay):
     with db.connect() as conn:
+        from .discussion import erase_for_essays
+        lock_owner(conn, owner)
         row_for(conn, owner, book, essay, locked=True)
+        erase_for_essays(conn, owner, [essay])
         conn.execute("DELETE FROM reading_essays WHERE owner_id=%s AND book_id=%s AND id=%s", (owner, book, essay))
 
 
 def erase_dialog_readings(conn, owner, dialog):
+    from .discussion import erase_for_essays
     reference = Jsonb([{"dialog_id": str(dialog)}])
-    conn.execute("""DELETE FROM reading_essays e USING reading_context c
-                    WHERE (e.owner_id,e.id)=(c.owner_id,c.essay_id) AND c.owner_id=%s AND (
+    rows = conn.execute("""SELECT DISTINCT e.id FROM reading_essays e JOIN reading_context c
+                    ON (e.owner_id,e.id)=(c.owner_id,c.essay_id)
+                    WHERE c.owner_id=%s AND (
                         EXISTS (SELECT 1 FROM portrait_item_sources s JOIN portrait_sources p
                                 ON (p.owner_id,p.id)=(s.owner_id,s.source_id)
                                 WHERE s.owner_id=c.owner_id AND s.item_id=c.item_id AND p.dialog_id=%s)
                         OR EXISTS (SELECT 1 FROM portrait_history h
                                    WHERE (h.owner_id,h.item_id)=(c.owner_id,c.item_id)
                                    AND (h.current->'sources' @> %s OR h.previous->'sources' @> %s)))""",
-                 (owner, dialog, reference, reference))
+                 (owner, dialog, reference, reference)).fetchall()
+    ids = [row["id"] for row in rows]
+    erase_for_essays(conn, owner, ids)
+    if ids:
+        conn.execute("DELETE FROM reading_essays WHERE owner_id=%s AND id=ANY(%s::uuid[])", (owner, ids))
 
 
 def retry(db, owner, book, essay):

@@ -6,11 +6,13 @@ import { Interests } from './interests/Interests'
 import { Portrait } from './portrait/Portrait'
 import { Interviews } from './interview/Interviews'
 import { Library } from './library/Library'
+import { Reflections } from './discussion/Discussion'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
+  const [source, setSource] = useState<{ book: string; essay: string }>()
   const [status, setStatus] = useState<Readiness | null>()
 
   useEffect(() => {
@@ -50,14 +52,16 @@ export function App() {
           <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
           <button aria-pressed={tab === 'portrait'} onClick={() => setTab('portrait')}>Мой портрет</button>
           <button aria-pressed={tab === 'interview'} onClick={() => setTab('interview')}>Интервью</button>
-          <button aria-pressed={tab === 'library'} onClick={() => setTab('library')}>Библиотека</button>
+          <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
+          <button aria-pressed={tab === 'reflections'} onClick={() => setTab('reflections')}>Вопросы и размышления</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
         {tab === 'interests' && <Interests />}
         {tab === 'portrait' && <Portrait />}
         {tab === 'interview' && <Interviews />}
-        {tab === 'library' && <Library />}
+        {tab === 'library' && <Library source={source} />}
+        {tab === 'reflections' && <Reflections openSource={(book, essay) => { setSource({ book, essay }); setTab('library') }} />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>
