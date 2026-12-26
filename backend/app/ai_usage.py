@@ -136,7 +136,7 @@ def authorize(settings, operation, model, payload, max_output):
     digest = hashlib.sha256(encoded).hexdigest()
     if operation == "reading_pilot":
         scope = _reading_pilot.get()
-        if not scope or scope[0] != digest or not policy.pilot_id.startswith("reading-12-2-"):
+        if not scope or scope[0] != digest or not policy.pilot_id.startswith(("reading-12-2-", "reading-12-4-")):
             raise Problem("ai_policy")
     # Text-only requests, no tools or files. UTF-8 bytes plus framing headroom
     # deliberately overestimates ordinary tokenization. Reject oversized input.
@@ -158,7 +158,7 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
     """send is called once at most. usage returns model, input, output, cached."""
     policy, stamp, version, rates, digest, bound, reserve = authorize(
         settings, operation, model, payload, max_output)
-    if policy.pilot_id.startswith(("quality-11-2-", "reading-12-2-")) and not pilot_once:
+    if policy.pilot_id.startswith(("quality-11-2-", "reading-12-2-", "reading-12-4-")) and not pilot_once:
         raise Problem("ai_policy")
     if operation == "reading_pilot" and (not pilot_once or not _reading_pilot.get()):
         raise Problem("ai_policy")
