@@ -6,6 +6,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from fastapi.testclient import TestClient
 import pytest
+import openai
 
 from app.config import Settings
 from app.db import Database, migrate
@@ -13,6 +14,13 @@ from app.llm import Completion
 from app.main import create_app
 
 ORIGIN = "http://127.0.0.1:8080"
+
+
+@pytest.fixture(autouse=True)
+def forbid_real_openai(monkeypatch):
+    def blocked(*args, **kwargs):
+        raise AssertionError("Tests must not create a real OpenAI client")
+    monkeypatch.setattr(openai, "OpenAI", blocked)
 
 
 class StubLLM:

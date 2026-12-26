@@ -105,6 +105,7 @@ def test_upgrade_from_003_and_repeat(test_settings, stub, model):
 
 
 def test_openai_responses_uses_separate_schemas_and_no_automatic_retries(monkeypatch):
+    monkeypatch.setattr("app.llm.metered_call", lambda settings, operation, model, payload, maximum, send, usage: send())
     settings = Settings(openai_api_key="test-key-never-sent", openai_model="test-model")
     sent = []
 

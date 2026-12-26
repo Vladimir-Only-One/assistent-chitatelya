@@ -31,7 +31,7 @@ from .voice_provider import FixtureAudio
 from . import voice
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
-from .llm import LLM, OpenAIResponses
+from .llm import LLM, OpenAIResponses, FixtureTechnical
 from .portrait_api import router as portrait_router
 from .portrait_retrospective_api import router as portrait_retrospective_router
 from .intellectual_history_api import router as intellectual_history_router
@@ -72,7 +72,8 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     settings = settings or Settings()
     app = FastAPI(title="Ассистент читателя", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.db = Database(settings)
-    app.state.llm = provider if provider is not None else OpenAIResponses(settings)
+    app.state.llm = (provider if provider is not None else
+                     OpenAIResponses(settings) if settings.chat_provider == "openai" else FixtureTechnical())
     app.state.interview_model = (interview_provider if interview_provider is not None else
         OpenAIInterview(OpenAIResponses(settings)) if settings.interview_provider == "openai" else FixtureInterview())
     app.state.private_interviews = PrivateSessions()

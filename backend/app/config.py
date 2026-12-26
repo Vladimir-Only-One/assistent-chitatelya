@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     openai_model: str = ""
     openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
     openai_max_output_tokens: int = Field(default=512, ge=16, le=2048)
+    ai_external_enabled: bool = False
+    ai_policy_file: Path | None = None
+    chat_provider: Literal["fixture", "openai"] = "fixture"
     interview_provider: Literal["fixture", "openai"] = "fixture"
     book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"
     book_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)

@@ -27,7 +27,7 @@ class OpenAIInterview:
 
     def run(self, role: str, data: dict) -> Completion:
         instructions, contract = ROLES[role]
-        return self.transport.respond([{"role": "user", "content": json.dumps(data, ensure_ascii=False)}], instructions,
+        return self.transport.respond([{"role": "user", "content": json.dumps(data, ensure_ascii=False)}], instructions, operation="interview",
                                       structured_format={"type": "json_schema", "name": f"interview_{role}_v1", "strict": True,
                                                          "schema": contract.model_json_schema()})
 

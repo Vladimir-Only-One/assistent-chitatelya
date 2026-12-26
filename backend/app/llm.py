@@ -5,6 +5,7 @@ import openai
 
 from .config import Settings
 from .errors import Problem
+from .ai_usage import metered_call
 
 INSTRUCTIONS = "Это технический тест. Ответь кратко на вымышленное сообщение. Не формируй портрет пользователя."
 
@@ -28,6 +29,11 @@ class LLM(Protocol):
     def answer(self, turns: list[Turn]) -> Completion: ...
 
 
+class FixtureTechnical:
+    def answer(self, turns: list[Turn]) -> Completion:
+        return Completion("Локальный тестовый ответ на вымышленное сообщение.", "fixture-technical-v1")
+
+
 class OpenAIResponses:
     def __init__(self, settings: Settings):
         self.settings = settings
@@ -35,25 +41,36 @@ class OpenAIResponses:
     def answer(self, turns: list[Turn]) -> Completion:
         return self.respond(turns, INSTRUCTIONS)
 
-    def respond(self, turns: list[Turn], instructions: str, *, structured_format=None) -> Completion:
+    def respond(self, turns: list[Turn], instructions: str, *, structured_format=None, operation="technical") -> Completion:
         settings = self.settings
         if not settings.llm_configured:
             raise Problem("llm_not_configured")
         try:
-            with openai.OpenAI(
-                api_key=settings.openai_api_key.get_secret_value().strip(),
-                base_url="https://api.openai.com/v1",
-                timeout=float(min(settings.openai_timeout_seconds, 30) if structured_format else settings.openai_timeout_seconds),
-                max_retries=0,
-            ) as client:
-                response = client.responses.create(
-                    model=settings.openai_model.strip(),
-                    instructions=instructions,
-                    input=turns,
-                    max_output_tokens=settings.openai_max_output_tokens,
-                    store=False,
-                    **({"text": {"format": structured_format}} if structured_format else {}),
-                )
+            def send():
+                with openai.OpenAI(
+                    api_key=settings.openai_api_key.get_secret_value().strip(),
+                    base_url="https://api.openai.com/v1",
+                    timeout=float(min(settings.openai_timeout_seconds, 30) if structured_format else settings.openai_timeout_seconds),
+                    max_retries=0,
+                ) as client:
+                    return client.responses.create(
+                        model=settings.openai_model.strip(),
+                        instructions=instructions,
+                        input=turns,
+                        max_output_tokens=settings.openai_max_output_tokens,
+                        store=False,
+                        **({"text": {"format": structured_format}} if structured_format else {}),
+                    )
+
+            def usage(response):
+                u = response.usage
+                details = getattr(u, "input_tokens_details", None)
+                return (response.model, getattr(u, "input_tokens", None), getattr(u, "output_tokens", None),
+                        getattr(details, "cached_tokens", None))
+
+            response = metered_call(settings, operation, settings.openai_model.strip(),
+                {"turns": turns, "instructions": instructions, "format": structured_format},
+                settings.openai_max_output_tokens, send, usage)
         except openai.APITimeoutError:
             raise Problem("llm_timeout") from None
         except openai.APIConnectionError:

@@ -194,7 +194,8 @@ try {
         if (Test-Path -LiteralPath $dotenv) {
             $jobSettings = @('JOB_LEASE_SECONDS', 'WORKER_POLL_SECONDS', 'WORKER_STALE_SECONDS', 'DEMO_STEP_SECONDS', 'BOOK_STORAGE_DIR', 'BOOK_MAX_BYTES',
                 'WORK_PROVIDER', 'WORK_OPENAI_APPROVED', 'WORK_ANALYSIS_MODEL', 'WORK_EMBEDDING_MODEL', 'WORK_EMBEDDING_DIMENSIONS', 'WORK_MAX_REQUESTS',
-                'OPENAI_API_KEY', 'OPENAI_TIMEOUT_SECONDS', 'OPENAI_MAX_OUTPUT_TOKENS')
+                'OPENAI_API_KEY', 'OPENAI_MODEL', 'OPENAI_TIMEOUT_SECONDS', 'OPENAI_MAX_OUTPUT_TOKENS',
+                'AI_EXTERNAL_ENABLED', 'AI_POLICY_FILE')
             $export = 'import json,sys; from dotenv import dotenv_values; d=dotenv_values(sys.argv[1]); print(json.dumps({k:d[k] for k in sys.argv[2:] if d.get(k) is not None}))'
             $settingsJson = & $python -c $export $dotenv @jobSettings
             if ($LASTEXITCODE -ne 0) { throw 'Could not read the worker settings.' }

@@ -74,7 +74,7 @@ def test_error_retry_and_missing_usage(client, stub):
 
 
 def test_configuration_absent_without_provider_call(db):
-    client = TestClient(create_app(db.settings), base_url=ORIGIN, headers={"Origin": ORIGIN})
+    client = TestClient(create_app(db.settings.model_copy(update={"chat_provider": "openai"})), base_url=ORIGIN, headers={"Origin": ORIGIN})
     ready = client.get("/api/ready")
     assert ready.json() == {"ready": True, "database": True, "schema": True, "worker": False, "llm_configured": False}
     path = open_dialog(client) + "/messages"

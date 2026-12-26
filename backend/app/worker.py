@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 import psycopg
 
 from .config import Settings
+from .ai_usage import recovery_scope
 from . import books, work_analysis, reading
 from .errors import Problem
 from .db import Database, schema_ready
@@ -76,10 +77,11 @@ def main() -> None:
                     claim = claim_job(db)
                     if claim is not None:
                         try:
-                            if claim["type"] in ("book", "work", "essay"):
-                                run_book(db, worker_id, claim)
-                            else:
-                                run_demo(db, worker_id, claim)
+                            with recovery_scope(claim["reclaimed"]):
+                                if claim["type"] in ("book", "work", "essay"):
+                                    run_book(db, worker_id, claim)
+                                else:
+                                    run_demo(db, worker_id, claim)
                         except psycopg.Error:
                             raise
                         except Problem as error:

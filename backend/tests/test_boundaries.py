@@ -84,7 +84,8 @@ class FakeSDK:
 
 
 @pytest.fixture
-def adapter():
+def adapter(monkeypatch):
+    monkeypatch.setattr("app.llm.metered_call", lambda settings, operation, model, payload, maximum, send, usage: send())
     return OpenAIResponses(Settings(openai_api_key="fake-key", openai_model="configured-fixture-model"))
 
 

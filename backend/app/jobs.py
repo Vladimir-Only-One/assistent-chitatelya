@@ -138,14 +138,15 @@ def claim_job(db: Database):
                         AND e.status IN ('queued','running')""")
         return conn.execute(
             """WITH candidate AS (
-                   SELECT id, owner_id FROM jobs WHERE attempts < max_attempts AND (
+                   SELECT id, owner_id, status FROM jobs WHERE attempts < max_attempts AND (
                        status = 'queued' OR (status = 'running' AND lease_expires_at <= clock_timestamp())
                    ) ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                )
                UPDATE jobs j SET status = 'running', attempts = j.attempts + 1, lease_id = %s,
                    lease_expires_at = clock_timestamp() + (%s * interval '1 second'), updated_at = clock_timestamp()
                FROM candidate c WHERE (j.owner_id, j.id) = (c.owner_id, c.id)
-               RETURNING j.id, j.owner_id, j.type, j.params, j.lease_id, j.attempts, j.progress, j.checkpoint""",
+               RETURNING j.id, j.owner_id, j.type, j.params, j.lease_id, j.attempts, j.progress, j.checkpoint,
+                         (c.status = 'running') AS reclaimed""",
             (uuid4(), db.settings.job_lease_seconds),
         ).fetchone()
 

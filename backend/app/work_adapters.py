@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from .errors import Problem
 from .llm import OpenAIResponses
+from .ai_usage import metered_call
 from .work_contracts import ChunkAnalysis, WorkModel
 
 CONCEPTS = (
@@ -111,7 +112,7 @@ class OpenAIAnalyzer:
         self.transport = OpenAIResponses(settings.model_copy(update={"openai_model": settings.work_analysis_model}))
 
     def request(self, prompt, data, contract):
-        answer = self.transport.respond([{"role": "user", "content": json.dumps(data, ensure_ascii=False)}], prompt,
+        answer = self.transport.respond([{"role": "user", "content": json.dumps(data, ensure_ascii=False)}], prompt, operation="work_analysis",
             structured_format={"type": "json_schema", "name": contract.__name__, "strict": True,
                                "schema": contract.model_json_schema()})
         if answer.error_code:
@@ -137,10 +138,15 @@ class OpenAIEmbeddings:
         if not settings.openai_api_key.get_secret_value() or not settings.work_embedding_model:
             raise Problem("work_config")
         try:
-            with openai.OpenAI(api_key=settings.openai_api_key.get_secret_value(), max_retries=0,
-                               timeout=30, base_url="https://api.openai.com/v1") as client:
-                response = client.embeddings.create(model=settings.work_embedding_model, input=text,
+            def send():
+                with openai.OpenAI(api_key=settings.openai_api_key.get_secret_value(), max_retries=0,
+                                   timeout=30, base_url="https://api.openai.com/v1") as client:
+                    return client.embeddings.create(model=settings.work_embedding_model, input=text,
                                                     dimensions=settings.work_embedding_dimensions)
+            def usage(response):
+                return (response.model, getattr(response.usage, "prompt_tokens", None), 0, None)
+            response = metered_call(settings, "embedding", settings.work_embedding_model,
+                                    {"text": text, "dimensions": settings.work_embedding_dimensions}, 0, send, usage)
             return response.data[0].embedding
         except openai.APITimeoutError:
             raise Problem("llm_timeout") from None
