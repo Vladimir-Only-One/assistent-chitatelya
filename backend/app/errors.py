@@ -4,6 +4,8 @@ from fastapi.responses import JSONResponse
 
 
 ERRORS = {
+    "essay_import_missing": (422, "Не найдены файлы исходного пилота."),
+    "essay_import_invalid": (422, "Файлы эссе не совпадают с исходным планом или журналом расходов."),
     "privacy_stale": (409, "Снимок изменился или срок истёк. Подготовьте новый просмотр."),
     "privacy_selection": (422, "Выберите доступные синтетические источники и фрагменты."),
     "privacy_blocked": (422, "Локальное подтверждение заблокировано. Проверьте цену и лимиты."),
@@ -116,6 +118,8 @@ class Problem(Exception):
 
 def problem_response(code: str, correlation_id: UUID, **details) -> JSONResponse:
     status, message = ERRORS[code]
+    if code == "essay_import_missing" and details.get("files"):
+        message += " " + ", ".join(details["files"])
     return JSONResponse(
         {"error": {"code": code, "message": message, "correlation_id": str(correlation_id), **details}},
         status_code=status,

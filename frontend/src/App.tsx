@@ -15,8 +15,9 @@ import { Recommendations } from './recommendations/Recommendations'
 import type { SourceKind } from './recommendations/types'
 import { IntellectualHistory } from './history/IntellectualHistory'
 import { QualityComparison } from './quality/QualityComparison'
+import { EssayQuality } from './quality/EssayQuality'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations' | 'history' | 'quality'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations' | 'history' | 'quality' | 'essay-quality'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -88,6 +89,7 @@ export function App() {
           <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
           <button aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Интеллектуальная история</button>
           <button aria-pressed={tab === 'quality'} onClick={() => setTab('quality')}>Оценка пилота ИИ</button>
+          <button aria-pressed={tab === 'essay-quality'} onClick={() => setTab('essay-quality')}>Оценка эссе</button>
           <button aria-pressed={tab === 'knowledge'} onClick={() => { setRecSource(undefined); setTab('knowledge') }}>Карта знаний</button>
           <button aria-pressed={tab === 'connections'} onClick={() => { setRecSource(undefined); setTab('connections') }}>Связи книг</button>
           <button aria-pressed={tab === 'external'} onClick={() => setTab('external')}>Внешние источники</button>
@@ -103,6 +105,7 @@ export function App() {
           openInterview={(session, reflection) => { setInterviewId(session); setInterviewReflectionId(reflection); setTab('interview') }}
           openReflection={id => { setReflectionId(id); setTab('reflections') }} />}
         {tab === 'quality' && <QualityComparison />}
+        {tab === 'essay-quality' && <EssayQuality />}
         {tab === 'interview' && <Interviews initialSession={interviewId} initialReflection={interviewReflectionId} />}
         {tab === 'library' && <Library source={source} openPortrait={id => {
           setRecSource(undefined); setHistoryPortrait(id); setTab('portrait')

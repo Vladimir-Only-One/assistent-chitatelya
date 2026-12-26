@@ -84,6 +84,9 @@ textarea { display: block; width: 100%; min-width: 0; resize: vertical; padding:
 .quality-card { display: grid; gap: 8px; align-content: start; }
 .quality-answer { white-space: pre-wrap; overflow-wrap: anywhere; }
 .quality-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.essay-quality { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.essay-quality input:not([type='checkbox']) { width: 100%; min-width: 0; }
+.essay-quality .fragment-choice { display: flex; align-items: center; }
 @media (max-width: 650px) {
   .quality-columns { grid-template-columns: minmax(0, 1fr); }
 }
