@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
 import { SelectionActions } from '../discussion/Discussion'
+import { ReadingComparison } from './ReadingComparison'
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
@@ -33,7 +34,7 @@ const labels: Record<string, string> = { meaning: 'Смысл', interpretation: 
 const origins: Record<string, string> = { direct_statement: 'Прямое высказывание', observation: 'Наблюдение',
   hypothesis: 'Гипотеза', unconfirmed: 'Не подтверждено', confirmed: 'Подтверждено', rejected: 'Отклонено' }
 
-export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: string; openSource: (section: string, offset: number) => void; initialEssay?: string }) {
+export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }: { bookId: string; openSource: (section: string, offset: number) => void; initialEssay?: string; openPortrait?: (id: string) => void }) {
   const [runs, setRuns] = useState<Run[]>([])
   const [runId, setRunId] = useState('')
   const [goal, setGoal] = useState('')
@@ -190,6 +191,7 @@ export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: str
         <button disabled={busy || !preview || historical && (!historyConfirmed || mode !== 'neutral' && !selected.length)}>Создать эссе</button>
       </form>}
     {error && <p role="alert">{error}</p>}
+    <ReadingComparison bookId={bookId} essays={essays} openSource={openSource} openPortrait={openPortrait} />
     <h5>История чтений</h5>
     {essays.length ? <ul>{essays.map(item => <li key={item.id}><button onClick={() => selectEssay(item.id)}>
       {new Date(item.created_at).toLocaleString('ru-RU')} · {item.historical_at ? 'Повторное чтение · ' : ''}{modes[item.settings.mode]} · {item.settings.pages} · {phases[item.phase]}

@@ -11,7 +11,7 @@ function message(error: unknown) {
 
 export type LibrarySource = { book: string; essay?: string; section?: string; offset?: number }
 
-export function Library({ source }: { source?: LibrarySource }) {
+export function Library({ source, openPortrait }: { source?: LibrarySource; openPortrait?: (id: string) => void }) {
   const [books, setBooks] = useState<Book[]>([])
   const [selected, setSelected] = useState<string | undefined>(source?.book)
   const [detail, setDetail] = useState<BookDetail>()
@@ -111,15 +111,16 @@ export function Library({ source }: { source?: LibrarySource }) {
           </button>
         </li>)}</ul> : <p>Книг по выбранным условиям нет.</p>}
       </aside>
-      {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed}
+      {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed} openPortrait={openPortrait}
         initialEssay={source?.book === detail.id ? source.essay : undefined}
         initialSection={source?.book === detail.id ? source.section : undefined} initialOffset={source?.offset} />}
     </div>
   </section>
 }
 
-function BookCard({ book, changed, initialEssay, initialSection, initialOffset }: {
+function BookCard({ book, changed, initialEssay, initialSection, initialOffset, openPortrait }: {
   book: BookDetail; changed: (book?: BookDetail) => void; initialEssay?: string; initialSection?: string; initialOffset?: number
+  openPortrait?: (id: string) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [fields, setFields] = useState({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' })
@@ -197,7 +198,7 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset }
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />
-      <ReadingPanel bookId={book.id} initialEssay={initialEssay} openSource={(id, offset) => {
+      <ReadingPanel bookId={book.id} initialEssay={initialEssay} openPortrait={openPortrait} openSource={(id, offset) => {
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />
