@@ -41,10 +41,13 @@ class OpenAIResponses:
     def answer(self, turns: list[Turn]) -> Completion:
         return self.respond(turns, INSTRUCTIONS)
 
-    def respond(self, turns: list[Turn], instructions: str, *, structured_format=None, operation="technical") -> Completion:
+    def respond(self, turns: list[Turn], instructions: str, *, structured_format=None, operation="technical",
+                pilot_once=False, pilot_constraints=None, service_tier=None) -> Completion:
         settings = self.settings
         if not settings.llm_configured:
             raise Problem("llm_not_configured")
+        if pilot_once and service_tier != "default":
+            raise Problem("ai_policy")
         try:
             def send():
                 with openai.OpenAI(
@@ -60,17 +63,23 @@ class OpenAIResponses:
                         max_output_tokens=settings.openai_max_output_tokens,
                         store=False,
                         **({"text": {"format": structured_format}} if structured_format else {}),
+                        **({"service_tier": service_tier} if service_tier else {}),
                     )
 
             def usage(response):
+                if pilot_once and getattr(response, "service_tier", None) != "default":
+                    raise Problem("ai_usage_unknown")
                 u = response.usage
                 details = getattr(u, "input_tokens_details", None)
                 return (response.model, getattr(u, "input_tokens", None), getattr(u, "output_tokens", None),
                         getattr(details, "cached_tokens", None))
 
-            response = metered_call(settings, operation, settings.openai_model.strip(),
-                {"turns": turns, "instructions": instructions, "format": structured_format},
-                settings.openai_max_output_tokens, send, usage)
+            payload = {"turns": turns, "instructions": instructions, "format": structured_format}
+            if service_tier:
+                payload["service_tier"] = service_tier
+            response = metered_call(settings, operation, settings.openai_model.strip(), payload,
+                settings.openai_max_output_tokens, send, usage,
+                **({"pilot_once": True, "pilot_constraints": pilot_constraints} if pilot_once else {}))
         except openai.APITimeoutError:
             raise Problem("llm_timeout") from None
         except openai.APIConnectionError:

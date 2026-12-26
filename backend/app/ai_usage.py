@@ -138,25 +138,34 @@ def authorize(settings, operation, model, payload, max_output):
     return policy, stamp, version, rates, digest, input_bound, reserve
 
 
-def metered_call(settings, operation, model, payload, max_output, send, usage):
+def metered_call(settings, operation, model, payload, max_output, send, usage, *, pilot_once=False,
+                 pilot_constraints=None):
     """send is called once at most. usage returns model, input, output, cached."""
     policy, stamp, version, rates, digest, bound, reserve = authorize(
         settings, operation, model, payload, max_output)
+    if policy.pilot_id.startswith("quality-11-2-") and not pilot_once:
+        raise Problem("ai_policy")
+    if pilot_once and (not pilot_constraints or policy != pilot_constraints["policy"]
+                       or version != pilot_constraints["price_version"] or rates != pilot_constraints["rates"]):
+        raise Problem("ai_policy")
     db = Database(settings)
     entry = uuid4()
     with db.connect() as conn:
         # One lock for all pilots also prevents races during manual reconciliation.
         conn.execute("SELECT pg_advisory_xact_lock(11011101)")
         totals = conn.execute("""SELECT count(*) AS n, coalesce(sum(accounted_usd), 0) AS spent,
-            coalesce(bool_or(accounted_usd > reserved_usd), false) AS overrun
+            coalesce(bool_or(accounted_usd > reserved_usd), false) AS overrun,
+            coalesce(bool_or(status IN ('reserved','unknown')), false) AS unresolved
             FROM ai_usage WHERE pilot_id = %s AND status <> 'cancelled'""", (policy.pilot_id,)).fetchone()
         if totals["overrun"] or totals["n"] >= policy.max_requests or totals["spent"] + reserve > policy.budget_usd:
             raise Problem("ai_budget")
+        if pilot_once and totals["unresolved"]:
+            raise Problem("ai_usage_unknown")
         previous = conn.execute("""SELECT id, retry_authorized FROM ai_usage WHERE pilot_id = %s
             AND payload_hash = %s AND status <> 'cancelled' ORDER BY created_at DESC, id DESC LIMIT 1""",
             (policy.pilot_id, digest)).fetchone()
         if previous:
-            if not previous["retry_authorized"]:
+            if pilot_once or not previous["retry_authorized"]:
                 raise Problem("ai_retry")
             conn.execute("UPDATE ai_usage SET retry_authorized = false, updated_at = now() WHERE id = %s",
                          (previous["id"],))
@@ -169,6 +178,10 @@ def metered_call(settings, operation, model, payload, max_output, send, usage):
         _, current_stamp = load_policy(settings)
         if current_stamp != stamp:
             raise Problem("ai_policy")
+        if pilot_once:
+            current_version, _, current_rates = load_price(model, "responses")
+            if current_version != version or current_rates != rates:
+                raise Problem("ai_policy")
     except Problem:
         with db.connect() as conn:
             conn.execute("UPDATE ai_usage SET status='cancelled', accounted_usd=0, updated_at=now() WHERE id=%s", (entry,))
