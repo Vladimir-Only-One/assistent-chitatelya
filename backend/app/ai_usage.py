@@ -17,11 +17,22 @@ from .config import Settings
 from .db import Database
 from .errors import Problem
 
-Operation = Literal["technical", "interview", "work_analysis", "embedding", "reading"]
+Operation = Literal["technical", "interview", "work_analysis", "embedding", "reading", "reading_pilot"]
 QUANTUM = Decimal("0.000000000001")
 MILLION = Decimal(1_000_000)
 PRICES = Path(__file__).with_name("ai_prices.json")
 automatic_recovery = ContextVar("automatic_recovery", default=False)
+_reading_pilot = ContextVar("reading_pilot", default=None)
+
+
+@contextmanager
+def reading_pilot_scope(digest, check_approval):
+    """Local CLI only. Bind one request to its approval and recheck before sending."""
+    token = _reading_pilot.set((digest, check_approval))
+    try:
+        yield
+    finally:
+        _reading_pilot.reset(token)
 
 # SDK debug logs can contain request options and HTTP headers.
 for logger_name in ("openai", "httpx", "httpcore"):
@@ -123,6 +134,10 @@ def authorize(settings, operation, model, payload, max_output):
     version, price_cap, rates = load_price(model, kind)
     encoded = canonical(operation, model, payload, max_output)
     digest = hashlib.sha256(encoded).hexdigest()
+    if operation == "reading_pilot":
+        scope = _reading_pilot.get()
+        if not scope or scope[0] != digest or not policy.pilot_id.startswith("reading-12-2-"):
+            raise Problem("ai_policy")
     # Text-only requests, no tools or files. UTF-8 bytes plus framing headroom
     # deliberately overestimates ordinary tokenization. Reject oversized input.
     input_bound = len(encoded) + 4096
@@ -143,7 +158,9 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
     """send is called once at most. usage returns model, input, output, cached."""
     policy, stamp, version, rates, digest, bound, reserve = authorize(
         settings, operation, model, payload, max_output)
-    if policy.pilot_id.startswith("quality-11-2-") and not pilot_once:
+    if policy.pilot_id.startswith(("quality-11-2-", "reading-12-2-")) and not pilot_once:
+        raise Problem("ai_policy")
+    if operation == "reading_pilot" and (not pilot_once or not _reading_pilot.get()):
         raise Problem("ai_policy")
     if pilot_once and (not pilot_constraints or policy != pilot_constraints["policy"]
                        or version != pilot_constraints["price_version"] or rates != pilot_constraints["rates"]):
@@ -182,6 +199,8 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
             current_version, _, current_rates = load_price(model, "responses")
             if current_version != version or current_rates != rates:
                 raise Problem("ai_policy")
+        if operation == "reading_pilot":
+            _reading_pilot.get()[1]()
     except Problem:
         with db.connect() as conn:
             conn.execute("UPDATE ai_usage SET status='cancelled', accounted_usd=0, updated_at=now() WHERE id=%s", (entry,))

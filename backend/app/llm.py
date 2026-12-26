@@ -42,11 +42,13 @@ class OpenAIResponses:
         return self.respond(turns, INSTRUCTIONS)
 
     def respond(self, turns: list[Turn], instructions: str, *, structured_format=None, operation="technical",
-                pilot_once=False, pilot_constraints=None, service_tier=None) -> Completion:
+                pilot_once=False, pilot_constraints=None, service_tier=None, reasoning_effort=None) -> Completion:
         settings = self.settings
         if not settings.llm_configured:
             raise Problem("llm_not_configured")
         if pilot_once and service_tier != "default":
+            raise Problem("ai_policy")
+        if reasoning_effort is not None and operation != "reading_pilot":
             raise Problem("ai_policy")
         try:
             def send():
@@ -64,6 +66,7 @@ class OpenAIResponses:
                         store=False,
                         **({"text": {"format": structured_format}} if structured_format else {}),
                         **({"service_tier": service_tier} if service_tier else {}),
+                        **({"reasoning": {"effort": reasoning_effort}} if reasoning_effort else {}),
                     )
 
             def usage(response):
@@ -77,6 +80,10 @@ class OpenAIResponses:
             payload = {"turns": turns, "instructions": instructions, "format": structured_format}
             if service_tier:
                 payload["service_tier"] = service_tier
+            if operation == "reading_pilot":
+                payload["store"] = False
+                if reasoning_effort:
+                    payload["reasoning"] = {"effort": reasoning_effort}
             response = metered_call(settings, operation, settings.openai_model.strip(), payload,
                 settings.openai_max_output_tokens, send, usage,
                 **({"pilot_once": True, "pilot_constraints": pilot_constraints} if pilot_once else {}))
