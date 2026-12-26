@@ -4,7 +4,9 @@ import { SelectionActions } from '../discussion/Discussion'
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
-type Context = { id: string; version: number; kind: string; origin: string; confirmation: string; content: string }
+type Context = { id: string; version: number; kind: string; origin: string; confirmation: string; content: string
+  conditions?: string | null; valid_from?: string | null; valid_until?: string | null
+  sources?: { id: string; kind: string; text: string | null; excerpt?: string | null; message_id: string | null }[] }
 type Run = { id: string; version: number; status: string }
 type Note = { paragraph: number; kind: string; text: string; chunk_id: string | null; quote: string | null
   translation: string | null; context_id: string | null; context_version: number | null; provenance: string }
@@ -14,8 +16,14 @@ type Essay = { id: string; run_id: string; status: 'queued' | 'running' | 'faile
   phase: 'context' | 'generate' | 'verify' | 'complete'; error_code: string | null; created_at: string
   generation_attempts: number
   settings: { goal: string; mode: Mode; pages: Pages; run_version: number; generator: string }
+  historical_at?: string | null; history_complete?: boolean | null; source_essay_id?: string | null
   context: Context[]; result?: Result | null }
-type Preview = { suggested_mode: Mode; reason: string; items: Context[] }
+type Preview = { suggested_mode: Mode; reason: string; items: Context[]; history_token?: string
+  history_complete?: boolean; history_at?: string; run_version?: number }
+type HistoryEvents = { events: { at: string; action: string }[]; total: number; complete: boolean }
+const eventLabels: Record<string, string> = { created: 'Добавление', edited: 'Изменение', reviewed: 'Решение по гипотезе',
+  link_added: 'Добавление связи', link_removed: 'Удаление связи', related_deleted: 'Удаление связанного элемента',
+  interview_source_removed: 'Удаление источника' }
 type Chunk = { section_id: string; start_char: number; content: string }
 
 const modes: Record<Mode, string> = { neutral: 'Нейтральный', moderate: 'Умеренный', deep: 'Глубокий' }
@@ -40,9 +48,27 @@ export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: str
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [historical, setHistorical] = useState(false)
+  const [historyAt, setHistoryAt] = useState('')
+  const [dateInput, setDateInput] = useState('')
+  const [events, setEvents] = useState<HistoryEvents>()
+  const [eventOffset, setEventOffset] = useState(0)
+  const [eventRetry, setEventRetry] = useState(0)
+  const [eventError, setEventError] = useState('')
+  const [sourceEssay, setSourceEssay] = useState('')
+  const [historyConfirmed, setHistoryConfirmed] = useState(false)
   const requestKey = useRef(crypto.randomUUID())
   const revision = useRef(0)
   const base = `/books/${bookId}/readings`
+
+  useEffect(() => {
+    if (!historical) return
+    let active = true
+    setEvents(undefined); setEventError('')
+    api<HistoryEvents>(`/portrait/retrospective/events?offset=${eventOffset}&limit=50`)
+      .then(data => { if (active) setEvents(data) }).catch(e => { if (active) setEventError(errorText(e)) })
+    return () => { active = false }
+  }, [historical, eventOffset, eventRetry])
 
   useEffect(() => {
     let active = true
@@ -66,23 +92,37 @@ export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: str
     return () => { active = false; clearTimeout(timer) }
   }, [base, bookId, essayId])
 
-  function changed() { requestKey.current = crypto.randomUUID(); revision.current++ }
-  function invalidate() { changed(); setPreview(undefined); setSelected([]) }
+  function changed() { requestKey.current = crypto.randomUUID(); revision.current++; setHistoryConfirmed(false) }
+  function invalidate() { changed(); setPreview(undefined); setSelected([]); setHistoryConfirmed(false) }
   async function action(fn: () => Promise<void>) {
     setBusy(true); setError('')
     try { await fn() } catch (problem) { setError(errorText(problem)) }
     finally { setBusy(false) }
   }
   async function loadPreview() {
-    const data = await api<Preview>(`${base}/preview`, { method: 'POST', body: { run_id: runId, goal } })
+    const current = revision.current
+    let at = historyAt
+    if (historical && !at) {
+      const parsed = new Date(dateInput)
+      if (!dateInput || Number.isNaN(parsed.getTime()) || parsed.getTime() > Date.now()) {
+        setError('Выберите дату и время прошлого состояния.'); return
+      }
+      at = parsed.toISOString()
+    }
+    const data = await api<Preview>(`${base}/preview`, { method: 'POST', body: { run_id: runId, goal,
+      ...(historical ? { context_mode: 'historical', history_at: at } : {}) } })
+    if (current !== revision.current) return
+    if (historical) setHistoryAt(at)
     setPreview(data); setMode(data.suggested_mode)
-    setSelected(data.items.map(item => item.id)); changed()
+    setSelected(historical ? [] : data.items.map(item => item.id)); setHistoryConfirmed(false); changed()
   }
   async function create() {
     const context = mode === 'neutral' ? [] : (preview?.items ?? []).filter(item => selected.includes(item.id))
       .map(({ id, version }) => ({ id, version }))
     const next = await api<Essay>(base, { method: 'POST', body: {
       request_key: requestKey.current, run_id: runId, goal, mode, pages, context,
+      ...(historical ? { context_mode: 'historical', history_at: historyAt, history_token: preview?.history_token,
+        source_essay_id: sourceEssay || null } : {}),
     } })
     revision.current++; setEssayId(next.id); setEssay(next); setHidden([]); setConfirm(false)
     setEssays(old => [next, ...old.filter(item => item.id !== next.id)])
@@ -100,6 +140,9 @@ export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: str
 
   return <section className="work-panel reading-panel" aria-label="Персональное чтение">
     <h4>Персональное чтение</h4>
+    <button type="button" onClick={() => { setHistorical(!historical); setHistoryAt(''); setDateInput('');
+      setSourceEssay(''); setEventOffset(0); invalidate() }}>
+      {historical ? 'Вернуться к текущему чтению' : 'Перечитывая себя'}</button>
     {!runs.length ? <p>Сначала запустите анализ произведения и дождитесь его готовности.</p> :
       <form className="library-form" onSubmit={event => { event.preventDefault(); void action(create) }}>
         <label>Версия анализа<select value={runId} onChange={event => { setRunId(event.target.value); invalidate() }}>
@@ -107,35 +150,59 @@ export function ReadingPanel({ bookId, openSource, initialEssay }: { bookId: str
         </select></label>
         <label>Цель чтения<input maxLength={500} placeholder="Общее понимание" value={goal}
           onChange={event => { setGoal(event.target.value); invalidate() }} /></label>
+        {historical && <fieldset><legend>Прошлый портрет</legend>
+          <p>Выберите событие или дату. Срез отражает сохранённое представление ассистента.</p>
+          <label>Событие истории<select value={historyAt} onChange={e => { setHistoryAt(e.target.value); setDateInput(''); invalidate() }}>
+            <option value="">Выберите событие или дату ниже</option>
+            {events?.events.map((event, i) => <option key={event.at + i} value={event.at}>{new Date(event.at).toLocaleString('ru-RU')} · {eventLabels[event.action] ?? event.action}</option>)}
+          </select></label>
+          {eventError && <p role="alert">{eventError} <button type="button" onClick={() => setEventRetry(n => n+1)}>Повторить загрузку событий</button></p>}
+          {events && <div><button type="button" disabled={!eventOffset} onClick={() => setEventOffset(n => Math.max(0, n-50))}>Новее</button>
+            <button type="button" disabled={eventOffset+50 >= events.total} onClick={() => setEventOffset(n => n+50)}>Раньше</button></div>}
+          <label>Дата и время портрета<input type="datetime-local" step="1" value={dateInput} onChange={e => {
+            setDateInput(e.target.value); setHistoryAt(''); invalidate() }} /></label>
+          <label>Исходное эссе (необязательно)<select value={sourceEssay} onChange={e => { setSourceEssay(e.target.value); setHistoryConfirmed(false); changed() }}>
+            <option value="">Без исходного эссе</option>{essays.filter(e => e.status === 'ready').map(e => <option key={e.id} value={e.id}>
+              {new Date(e.created_at).toLocaleString('ru-RU')} · анализ v{e.settings.run_version}</option>)}
+          </select></label>
+        </fieldset>}
         <button type="button" disabled={busy || !runId} onClick={() => void action(loadPreview)}>Подобрать контекст</button>
-        {preview && <><p>Рекомендация: {modes[preview.suggested_mode]}. {preview.reason}</p>
+        {preview && <>{historical && <p>Срез {new Date(historyAt).toLocaleString('ru-RU')} · анализ v{preview.run_version} ·
+          {' '}{preview.history_complete ? 'история полна' : 'история неполна'}. Текущий портрет автоматически не используется.</p>}
+          <p>Рекомендация: {modes[preview.suggested_mode]}. {preview.reason}</p>
           <label>Персонализация<select value={mode} onChange={event => { setMode(event.target.value as Mode); changed() }}>
             {(Object.keys(modes) as Mode[]).map(value => <option key={value} value={value}>{modes[value]}</option>)}
           </select></label>
           {mode !== 'neutral' && <fieldset><legend>Контекст портрета</legend>
             {!preview.items.length && <p>Контекст отсутствует. Чтение будет нейтральным по содержанию.</p>}
             {preview.items.map(item => <label key={item.id}><input type="checkbox" checked={selected.includes(item.id)}
-              onChange={event => { setSelected(old => event.target.checked ? [...old, item.id] : old.filter(id => id !== item.id)); changed() }} />
-              {origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</label>)}
+              onChange={event => { setSelected(old => event.target.checked ? [...old, item.id] : old.filter(id => id !== item.id)); setHistoryConfirmed(false); changed() }} />
+              {origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}
+              {historical && item.sources?.map(s => <small key={s.id}>Основание · {s.text ?? s.excerpt ?? 'Недоступно'}</small>)}</label>)}
           </fieldset>}
+          {historical && <label><input type="checkbox" checked={historyConfirmed} onChange={e => setHistoryConfirmed(e.target.checked)} />
+            Подтверждаю выбранный контекст и режим для этого чтения</label>}
         </>}
         <label>Объём<select value={pages} onChange={event => { setPages(event.target.value as Pages); changed() }}>
           <option value="1-2">1–2 страницы</option><option value="3-4">3–4 страницы</option><option value="5-6">5–6 страниц</option>
         </select></label>
         <small>Ориентир — 275 слов основного текста на страницу.</small>
-        <button disabled={busy || !preview}>Создать эссе</button>
+        <button disabled={busy || !preview || historical && (!historyConfirmed || mode !== 'neutral' && !selected.length)}>Создать эссе</button>
       </form>}
     {error && <p role="alert">{error}</p>}
     <h5>История чтений</h5>
     {essays.length ? <ul>{essays.map(item => <li key={item.id}><button onClick={() => selectEssay(item.id)}>
-      {new Date(item.created_at).toLocaleString('ru-RU')} · {modes[item.settings.mode]} · {item.settings.pages} · {phases[item.phase]}
+      {new Date(item.created_at).toLocaleString('ru-RU')} · {item.historical_at ? 'Повторное чтение · ' : ''}{modes[item.settings.mode]} · {item.settings.pages} · {phases[item.phase]}
     </button></li>)}</ul> : <p>Чтений пока нет.</p>}
     {essay && <article className="reading-result">
       <h5>Эссе · {modes[essay.settings.mode]}</h5>
       <p>Цель: {essay.settings.goal} · анализ v{essay.settings.run_version} · {essay.settings.generator}</p>
+      {essay.historical_at && <p>Повторное чтение · портрет {new Date(essay.historical_at).toLocaleString('ru-RU')} ·
+        {' '}{essay.history_complete ? 'полная история' : 'неполная история'}{essay.source_essay_id && ' · связано с исходным эссе'}</p>}
       <p role="status">{phases[essay.phase]} · {essay.status === 'failed' ? 'Ошибка' : essay.status === 'ready' ? 'Готово' : 'В обработке'}</p>
       <details><summary>Снимок контекста ({essay.context.length})</summary>
-        {essay.context.map(item => <p key={item.id}>{origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</p>)}
+        {essay.context.map(item => <div key={item.id}><p>{origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</p>
+          {item.sources?.map(s => <p key={s.id}>Основание · {s.text ?? s.excerpt ?? 'Недоступно'}</p>)}</div>)}
       </details>
       {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{essay.generation_attempts >= 2 ?
         <p>Лимит генерации исчерпан. Можно создать новое эссе.</p> : <button disabled={busy} onClick={() => void action(async () => {

@@ -42,3 +42,36 @@ it('показывает контекст, позволяет исключить
   await waitFor(() => expect(openSource).toHaveBeenCalledWith('section', 10))
   expect(screen.getByText('Экспорт Markdown').getAttribute('href')).toBe('/api/books/book/readings/essay/markdown')
 })
+
+it('требует явного выбора исторического контекста и подтверждения', async () => {
+  const at = '2020-01-02T10:00:00.123456Z'
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    let data: unknown = []
+    if (url.endsWith('/work')) data = [{ id: 'run', version: 1, status: 'ready' }]
+    else if (url.includes('/retrospective/events')) data = { events: [{ at, action: 'created' }], total: 1 }
+    else if (url.endsWith('/preview')) data = { suggested_mode: 'moderate', reason: 'Прошлый контекст',
+      history_token: 'token', history_complete: false, run_version: 1,
+      items: [{ id: 'old', version: 1, kind: 'belief', origin: 'hypothesis', confirmation: 'unconfirmed',
+        content: 'Прежний выбор', sources: [{ id: 's', text: 'Основание' }] }] }
+    else if (url.endsWith('/readings') && init?.method === 'POST') data = { id: 'new', status: 'queued' }
+    else if (url.endsWith('/readings/new')) data = { id: 'new', status: 'queued' }
+    return { ok: true, status: 200, json: async () => data }
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  render(<ReadingPanel bookId="book" openSource={vi.fn()} />)
+  await waitFor(() => expect((screen.getByLabelText('Версия анализа') as HTMLSelectElement).value).toBe('run'))
+  fireEvent.click(screen.getByText('Перечитывая себя'))
+  await screen.findByText(/2020/)
+  fireEvent.change(screen.getByLabelText('Событие истории'), { target: { value: at } })
+  fireEvent.click(screen.getByText('Подобрать контекст'))
+  await screen.findByText(/история неполна/)
+  const create = screen.getByText('Создать эссе') as HTMLButtonElement
+  expect(create.disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox', { name: /Прежний выбор/ }))
+  fireEvent.click(screen.getByLabelText('Подтверждаю выбранный контекст и режим для этого чтения'))
+  fireEvent.click(create)
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url.endsWith('/readings') && init?.method === 'POST')).toBe(true))
+  const call = fetchMock.mock.calls.find(([url, init]) => url.endsWith('/readings') && init?.method === 'POST')!
+  expect(JSON.parse(call[1]!.body as string)).toMatchObject({ context_mode: 'historical', history_at: at,
+    history_token: 'token', context: [{ id: 'old', version: 1 }] })
+})

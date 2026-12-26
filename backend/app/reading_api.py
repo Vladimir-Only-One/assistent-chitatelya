@@ -16,7 +16,7 @@ Db = Annotated[Database, Depends(get_database)]
 
 @router.post("/preview")
 def preview(book_id: UUID, fields: ReadingPreview, owner: Owner, db: Db):
-    return reading.preview(db, owner, book_id, fields.run_id, fields.goal)
+    return reading.preview(db, owner, book_id, fields.run_id, fields.goal, fields.context_mode, fields.history_at)
 
 
 @router.get("")

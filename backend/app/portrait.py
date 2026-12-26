@@ -327,6 +327,13 @@ def erase_orphaned_source_history(conn, owner, source_ids):
     orphaned = list(set(source_ids) - retained)
     if not orphaned:
         return set()
+    from .discussion import erase_for_essays
+    dependent = [row['essay_id'] for row in conn.execute("""SELECT DISTINCT c.essay_id FROM reading_context c
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(c.snapshot->'sources','[]'::jsonb)) s
+        WHERE c.owner_id=%s AND s->>'id'=ANY(%s::text[])""", (owner, orphaned))]
+    erase_for_essays(conn, owner, dependent)
+    if dependent:
+        conn.execute('DELETE FROM reading_essays WHERE owner_id=%s AND id=ANY(%s::uuid[])', (owner, dependent))
     # A formerly shared source may survive only in another item's old versions.
     # Discard those versions, including their reasons and derived values.
     removed = conn.execute("""DELETE FROM portrait_history h WHERE h.owner_id=%s AND (

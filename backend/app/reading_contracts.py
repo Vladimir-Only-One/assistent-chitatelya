@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 
 from .contracts import RequestBody
 
@@ -25,6 +25,19 @@ class ReadingOptions(RequestBody):
     mode: Mode = "neutral"
     pages: Pages = "1-2"
     context: Annotated[list[ContextChoice], Field(max_length=6)] = Field(default_factory=list)
+    context_mode: Literal['current', 'historical'] = 'current'
+    history_at: AwareDatetime | None = None
+    history_token: str | None = None
+    source_essay_id: UUID | None = None
+
+    @model_validator(mode='after')
+    def historical_fields(self):
+        if self.context_mode == 'historical':
+            if self.history_at is None or not self.history_token:
+                raise ValueError('Historical selection requires a date and preview token')
+        elif self.history_at or self.history_token or self.source_essay_id:
+            raise ValueError('Historical fields require historical mode')
+        return self
 
 
 class NewReading(ReadingOptions):
@@ -34,6 +47,14 @@ class NewReading(ReadingOptions):
 class ReadingPreview(RequestBody):
     run_id: UUID
     goal: Goal = ""
+    context_mode: Literal['current', 'historical'] = 'current'
+    history_at: AwareDatetime | None = None
+
+    @model_validator(mode='after')
+    def historical_fields(self):
+        if (self.context_mode == 'historical') != (self.history_at is not None):
+            raise ValueError('Historical preview requires a date')
+        return self
 
 
 class Paragraph(RequestBody):

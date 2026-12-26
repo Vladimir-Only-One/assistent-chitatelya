@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
 
-from . import books, jobs, portrait, work_analysis as work
+from . import books, jobs, portrait, portrait_retrospective as retrospective, work_analysis as work
 from .db import consume_request, lock_owner
 from .errors import Problem
 from .reading_model import generator
@@ -24,6 +24,10 @@ def words(text):
 
 
 def candidates(conn, owner, run, goal):
+    return rank_candidates(portrait.list_items(conn, owner, view="active"), run, goal)
+
+
+def rank_candidates(rows, run, goal, historical=False):
     genre = run["settings"]["genre"]
     themes = " ".join((run["result"] or {}).get("themes", []))
     genre_terms = ("знание задача применение практика обучение метод" if genre == "education" else
@@ -31,7 +35,6 @@ def candidates(conn, owner, run, goal):
     query = words(goal + " " + themes + " " + genre_terms)
     kinds = ("belief", "reasoning", "life_context", "open_question") if genre != "education" else (
         "reasoning", "life_context", "open_question")
-    rows = portrait.list_items(conn, owner, view="active")
     ranked = []
     for row in rows:
         if row["kind"] not in kinds or row["confirmation"] == "rejected":
@@ -42,7 +45,27 @@ def candidates(conn, owner, run, goal):
         ranked.append((overlap * 2 + int(row["kind"] in kinds[:2]), row))
     ranked.sort(key=lambda pair: pair[0], reverse=True)
     fields = ("id", "version", "kind", "origin", "confirmation", "content", "actuality")
+    if historical:
+        fields += ("sources", "conditions", "arguments", "valid_from", "valid_until")
     return [{key: row[key] for key in fields} for _, row in ranked[:MAX_CONTEXT]]
+
+
+def historical_candidates(conn, owner, run, goal, at):
+    cut = retrospective.state(conn, owner, at)
+    day = at.date()
+    rows = []
+    for entry in cut['items']:
+        value = entry['value']
+        if (value['actuality'] != 'current' or value['confirmation'] == 'rejected'
+            or value.get('valid_from') and value['valid_from'] > day.isoformat()
+            or value.get('valid_until') and value['valid_until'] < day.isoformat()):
+            continue
+        if value['origin'] != 'direct_statement' and not any(
+            s['kind'] == 'manual' or s.get('message_id') for s in value['sources']):
+            continue
+        rows.append({**value, 'id': entry['id'], 'version': entry['version']})
+    token = hashlib.sha256(json.dumps(json_data(cut), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return rank_candidates(rows, run, goal, historical=True), cut['complete'], token
 
 
 def ready_run(conn, owner, book, run_id, locked=False):
@@ -55,16 +78,25 @@ def ready_run(conn, owner, book, run_id, locked=False):
     return run
 
 
-def preview(db, owner, book, run_id, goal):
+def preview(db, owner, book, run_id, goal, context_mode='current', history_at=None):
     with db.connect() as conn:
+        conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
         run = ready_run(conn, owner, book, run_id)
-        items = candidates(conn, owner, run, goal)
+        history = {}
+        if context_mode == 'historical':
+            items, complete, token = historical_candidates(conn, owner, run, goal, history_at)
+            history = {'history_at': history_at, 'history_complete': complete, 'history_token': token,
+                       'run_version': run['version']}
+        else:
+            items = candidates(conn, owner, run, goal)
         suggested = "moderate" if items else "neutral"
         genre = run["settings"]["genre"]
         focus = "задач и применимости" if genre == "education" else "тем и возможных интерпретаций"
         reason = (f"Умеренный режим позволяет осторожно связать текст с выбранным контекстом при разборе {focus}."
                   if items else "Подходящего актуального контекста нет. Рекомендуется нейтральное чтение.")
-        return {"suggested_mode": suggested, "reason": reason, "items": items}
+        if context_mode == 'historical' and not items:
+            reason = 'В выбранном срезе нет подходящих элементов. Можно выбрать другой момент или нейтральное чтение.'
+        return {"suggested_mode": suggested, "reason": reason, "items": items, **history}
 
 
 def contexts(conn, owner, essay):
@@ -86,7 +118,11 @@ def row_for(conn, owner, book, essay, locked=False):
 
 
 def create(db, owner, book, fields):
-    payload = fields.model_dump(mode="json", exclude={"request_key"})
+    excluded = {"request_key"}
+    if fields.context_mode == "current":
+        # Preserve request hashes issued before historical reading was introduced.
+        excluded |= {"context_mode", "history_at", "history_token", "source_essay_id"}
+    payload = fields.model_dump(mode="json", exclude=excluded)
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     with db.connect() as conn:
         lock_owner(conn, owner)
@@ -99,7 +135,19 @@ def create(db, owner, book, fields):
         run = ready_run(conn, owner, book, fields.run_id, locked=True)
         if fields.mode == "neutral" and fields.context:
             raise Problem("reading_context")
-        allowed = {str(item["id"]): item for item in candidates(conn, owner, run, fields.goal)}
+        complete = None
+        if fields.context_mode == 'historical':
+            items, complete, token = historical_candidates(conn, owner, run, fields.goal, fields.history_at)
+            if token != fields.history_token:
+                raise Problem('reading_context')
+            if fields.source_essay_id:
+                if row_for(conn, owner, book, fields.source_essay_id)['status'] != 'ready':
+                    raise Problem('conflict')
+            if fields.mode != 'neutral' and not fields.context:
+                raise Problem('reading_context')
+        else:
+            items = candidates(conn, owner, run, fields.goal)
+        allowed = {str(item["id"]): item for item in items}
         selected = []
         seen = set()
         for choice in fields.context:
@@ -120,9 +168,11 @@ def create(db, owner, book, fields):
                     "language": "ru", "generator": GENERATOR, "run_version": run["version"],
                     "text_hash": run["text_hash"], "analysis_config_hash": run["config_hash"]}
         conn.execute("""INSERT INTO reading_essays
-                        (id,owner_id,book_id,run_id,job_id,request_key,request_hash,settings,status,phase)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'queued','context')""",
-                     (essay, owner, book, fields.run_id, job, fields.request_key, digest, Jsonb(settings)))
+                        (id,owner_id,book_id,run_id,job_id,request_key,request_hash,settings,status,phase,
+                         historical_at,history_complete,source_essay_id)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'queued','context',%s,%s,%s)""",
+                     (essay, owner, book, fields.run_id, job, fields.request_key, digest, Jsonb(settings),
+                      fields.history_at, complete, fields.source_essay_id))
         for item in selected:
             conn.execute("INSERT INTO reading_context VALUES (%s,%s,%s,%s,%s)",
                          (owner, essay, item["id"], item["version"], Jsonb(item)))
@@ -160,10 +210,11 @@ def erase_dialog_readings(conn, owner, dialog):
                         EXISTS (SELECT 1 FROM portrait_item_sources s JOIN portrait_sources p
                                 ON (p.owner_id,p.id)=(s.owner_id,s.source_id)
                                 WHERE s.owner_id=c.owner_id AND s.item_id=c.item_id AND p.dialog_id=%s)
+                        OR c.snapshot->'sources' @> %s
                         OR EXISTS (SELECT 1 FROM portrait_history h
                                    WHERE (h.owner_id,h.item_id)=(c.owner_id,c.item_id)
                                    AND (h.current->'sources' @> %s OR h.previous->'sources' @> %s)))""",
-                 (owner, dialog, reference, reference)).fetchall()
+                 (owner, dialog, reference, reference, reference)).fetchall()
     ids = [row["id"] for row in rows]
     erase_for_essays(conn, owner, ids)
     if ids:
@@ -279,6 +330,9 @@ def export_markdown(db, owner, book, essay):
         chunks = {str(c["id"]): c for c in work.chunk_rows(conn, work.run_row(conn, owner, book, row["run_id"]))}
         lines = ["# Чтение произведения", "", f"Цель: {row['settings']['goal']}",
                  f"Режим: {row['settings']['mode']}; объём: {result['words']} слов.", ""]
+        if row['historical_at']:
+            lines.extend([f"Повторное чтение · портрет {row['historical_at'].isoformat()} · "
+                          f"анализ v{row['settings']['run_version']}.", ""])
         for paragraph in result["paragraphs"]:
             lines.extend([paragraph["text"], ""])
         lines.extend(["## Ремарки", ""])
