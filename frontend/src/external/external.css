@@ -1,0 +1,10 @@
+.external { max-width: 900px; margin: 0 auto; }
+.external-panel { border: 1px solid #c9d4d7; border-radius: 8px; padding: 1rem; margin: 1rem 0; background: #f5f8f8; }
+.external label { display: block; margin: .65rem 0; }
+.external label input:not([type="checkbox"]), .external label select, .external textarea {
+  display: block; width: min(100%, 38rem); margin-top: .3rem; padding: .5rem; box-sizing: border-box;
+}
+.external blockquote { border-left: 3px solid #839a9e; padding-left: 1rem; margin-left: .5rem; }
+.external small { color: #435b60; }
+.external button { margin: .15rem 0; }
+.external [role="alert"] { color: #8b2929; }

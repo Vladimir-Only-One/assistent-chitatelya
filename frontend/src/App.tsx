@@ -10,8 +10,9 @@ import { Reflections } from './discussion/Discussion'
 import { KnowledgeMap } from './knowledge/KnowledgeMap'
 import type { KnowledgeSource } from './knowledge/types'
 import { BookConnections } from './bookConnections/BookConnections'
+import { ExternalSources } from './external/ExternalSources'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -72,6 +73,7 @@ export function App() {
           <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
           <button aria-pressed={tab === 'knowledge'} onClick={() => setTab('knowledge')}>Карта знаний</button>
           <button aria-pressed={tab === 'connections'} onClick={() => setTab('connections')}>Связи книг</button>
+          <button aria-pressed={tab === 'external'} onClick={() => setTab('external')}>Внешние источники</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
@@ -84,6 +86,7 @@ export function App() {
         {tab === 'connections' && <BookConnections openSource={(book, section, offset) => {
           setSource({ book, section, offset }); setTab('library')
         }} />}
+        {tab === 'external' && <ExternalSources />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>

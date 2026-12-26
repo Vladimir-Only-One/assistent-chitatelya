@@ -23,6 +23,8 @@ from .reading_api import router as reading_router
 from .discussion_api import router as discussion_router
 from .knowledge_api import router as knowledge_router
 from .book_connections_api import router as book_connections_router
+from .external_api import router as external_router
+from .external_provider import FixtureExternalSearch
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
@@ -64,6 +66,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.state.interview_model = (interview_provider if interview_provider is not None else
         OpenAIInterview(OpenAIResponses(settings)) if settings.interview_provider == "openai" else FixtureInterview())
     app.state.private_interviews = PrivateSessions()
+    app.state.external_search_provider = FixtureExternalSearch() if settings.external_provider == "fixture" else None
     app.add_middleware(LocalRequests, origin=settings.app_origin, book_max_bytes=settings.book_max_bytes)
 
     def handle_problem(code: str) -> Callable:
@@ -96,6 +99,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(discussion_router)
     app.include_router(knowledge_router)
     app.include_router(book_connections_router)
+    app.include_router(external_router)
 
     @app.get("/api/health")
     def health():
