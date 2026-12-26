@@ -15,3 +15,6 @@ dist/
 coverage/
 test-results/
 playwright-report/
+*.dump
+*.backup
+backups/

@@ -1,6 +1,6 @@
 #Requires -Version 7.4
 [CmdletBinding()]
-param()
+param([switch]$KeepPostgres)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -11,9 +11,14 @@ try {
     $state = Read-LocalRuntime
     $errors = [Collections.Generic.List[string]]::new()
     foreach ($name in $ProcessOrder) {
+        if ($KeepPostgres -and $name -eq 'postgres') { continue }
         try { Stop-ManagedProcess $name $state }
         catch { $errors.Add($_.Exception.Message) }
     }
     if ($errors.Count) { throw ($errors -join ' ') }
-    Write-Host 'Reader Assistant is stopped. PostgreSQL data is preserved.'
+    if ($KeepPostgres) {
+        Write-Host 'Application processes stopped. PostgreSQL remains running.'
+    } else {
+        Write-Host 'Reader Assistant is stopped. PostgreSQL data is preserved.'
+    }
 } finally { $lock.Dispose() }
