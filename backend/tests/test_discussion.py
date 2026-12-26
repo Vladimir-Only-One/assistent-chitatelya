@@ -5,7 +5,7 @@ from threading import Event
 
 from fastapi.testclient import TestClient
 
-from app.db import Database, MIGRATIONS, migrate
+from app.db import Database, MIGRATIONS, SCHEMA_VERSION, migrate
 from app.dependencies import local_profile
 from app.discussion import context_for
 from app.interview_model import FixtureInterview
@@ -268,5 +268,5 @@ def test_migration_007_preserves_data(test_settings):
                         VALUES (%s,'belief','Тестовое основание','direct_statement','current')""", (owner,))
     migrate(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 20
+        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == SCHEMA_VERSION
         assert conn.execute("SELECT content FROM portrait_items WHERE owner_id=%s", (owner,)).fetchone()["content"] == "Тестовое основание"

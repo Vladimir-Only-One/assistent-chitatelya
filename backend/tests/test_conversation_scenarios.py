@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import portrait
-from app.db import Database, MIGRATIONS, migrate
+from app.db import Database, MIGRATIONS, SCHEMA_VERSION, migrate
 from app.dependencies import local_profile
 from app.interview_model import FixtureInterview, OpenAIInterview
 from app.main import create_app
@@ -220,4 +220,4 @@ def test_migration_009_preserves_free_conversation(test_settings):
         assert row == {"scenario": "general", "goal": "Прежняя цель", "status": "paused"}
         event = conn.execute("SELECT scenario,goal FROM interview_scenario_events WHERE session_id=%s", (session,)).fetchone()
         assert event == {"scenario": "general", "goal": "Прежняя цель"}
-        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 20
+        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == SCHEMA_VERSION

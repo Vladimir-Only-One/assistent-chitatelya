@@ -62,13 +62,16 @@ def now():
 
 
 def cleanup(conn, owner):
-    conn.execute("DELETE FROM reading_privacy_previews WHERE owner_id=%s AND created_at < %s",
+    conn.execute("""DELETE FROM reading_privacy_previews p WHERE owner_id=%s AND created_at < %s
+        AND NOT EXISTS (SELECT 1 FROM reading_consent_runs r WHERE (r.owner_id,r.preview_id)=(p.owner_id,p.id))""",
                  (owner, now() - RETENTION))
 
 
 def purge(db):
     with db.connect() as conn:
-        conn.execute("DELETE FROM reading_privacy_previews WHERE created_at < %s", (now() - RETENTION,))
+        conn.execute("""DELETE FROM reading_privacy_previews p WHERE created_at < %s
+            AND NOT EXISTS (SELECT 1 FROM reading_consent_runs r WHERE (r.owner_id,r.preview_id)=(p.owner_id,p.id))""",
+            (now() - RETENTION,))
 
 
 def demo(conn, owner):

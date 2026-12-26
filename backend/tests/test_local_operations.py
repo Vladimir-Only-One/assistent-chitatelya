@@ -15,7 +15,7 @@ from psycopg.conninfo import make_conninfo, conninfo_to_dict
 import pytest
 
 from app.config import Settings
-from app.db import Database, migrate
+from app.db import Database, SCHEMA_VERSION, migrate
 from app import local_operations as ops
 
 
@@ -254,6 +254,8 @@ def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path,
     try:
         with ops.connect_local(clone_dsn) as conn:
             conn.execute("DROP TABLE essay_quality_reviews")
+            conn.execute("DROP TABLE reading_consent_runs, reading_consent_books")
+            conn.execute("DROP FUNCTION reading_consent_delete_essay()")
             conn.execute("DROP TABLE reading_privacy_preview_sources, reading_privacy_previews, "
                          "reading_privacy_sources, reading_privacy_demos")
             conn.execute("DELETE FROM schema_migrations WHERE version >= 19")
@@ -265,7 +267,7 @@ def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path,
         assert ops.restore_isolated(clone_dsn, tmp_path / "legacy", binary, target,
                                     tmp_path / "restored", storage) == manifest["counts"]
         with ops.connect_local(make_conninfo(source, dbname=target)) as conn:
-            assert ops.schema_and_counts(conn)[0] == 20
+            assert ops.schema_and_counts(conn)[0] == SCHEMA_VERSION
     finally:
         with ops.connect_local(admin, autocommit=True) as conn:
             for name in (target, clone):

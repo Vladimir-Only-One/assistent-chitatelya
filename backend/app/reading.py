@@ -105,8 +105,11 @@ def contexts(conn, owner, essay):
 
 
 def public(conn, row):
+    from . import consented_reading as consent
+    link = consent.linked(conn, row["owner_id"], row["id"])
+    context = link["snapshot"]["material"]["context"] if link else contexts(conn, row["owner_id"], row["id"])
     return {key: value for key, value in row.items() if key not in ("owner_id", "draft", "request_hash", "request_key", "job_id")} | {
-        "context": contexts(conn, row["owner_id"], row["id"])}
+        "context": context, "consent_preview_id": link["preview_id"] if link else None}
 
 
 def row_for(conn, owner, book, essay, locked=False):
@@ -273,6 +276,11 @@ def fail(db, claim, code):
 
 
 def process(db, claim):
+    from . import consented_reading as consent
+    with db.connect() as conn:
+        link = consent.linked(conn, claim["owner_id"], UUID(claim["params"]["essay_id"]))
+    if link:
+        return consent.process(db, claim)
     from .reading_contracts import EssayDraft
     while True:
         with db.connect() as conn:

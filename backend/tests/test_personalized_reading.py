@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import jobs, reading
-from app.db import Database, MIGRATIONS, migrate
+from app.db import Database, MIGRATIONS, SCHEMA_VERSION, migrate
 from app.dependencies import local_profile
 from app.errors import Problem
 from app.main import create_app
@@ -234,4 +234,4 @@ def test_migration_006_preserves_existing_data(test_settings):
     migrate(db)
     with db.connect() as conn:
         assert conn.execute("SELECT content FROM portrait_items WHERE owner_id=%s", (owner,)).fetchone()["content"] == "Тестовый выбор"
-        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 20
+        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == SCHEMA_VERSION

@@ -1,9 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '../api'
 
 type Source = { id: string; version: number; kind: 'book' | 'portrait' | 'private'
   origin: string; status: string; eligible: boolean; content: { title?: string; text?: string; fragments?: string[] } | null }
-type Summary = { id: string; state: 'prepared' | 'confirmed' | 'revoked' | 'expired'; expires_at: string; created_at?: string }
+type Summary = { id: string; state: 'prepared' | 'confirmed' | 'revoked' | 'expired'; expires_at: string; created_at?: string; essay_id?: string | null }
 type Preview = Summary & { digest: string; messages: { role: string; content: string }[]
   selection: { book: { id: string; version: number }; context: { id: string; version: number }[]; fragments: number[]
     mode: 'neutral' | 'moderate'; goal: 'meaning' | 'structure'; pages: '1-2' | '3-4' | '5-6' }
@@ -12,6 +12,12 @@ type Preview = Summary & { digest: string; messages: { role: string; content: st
   excluded: { id: string; reason: string }[]; model: string; policy_version: string; price_version: string | null
   input_bytes: number; input_token_bound: number; max_input_tokens: number; max_output_tokens: number
   reserve_usd: string | null; blockers: string[]; external_block_reason: string }
+type Fixture = { book_id: string; run_id?: string; status: string }
+type Run = { id: string; book_id: string; preview_id: string; digest: string; status: string; error_code: string | null
+  fragment_map: { index: number; paragraph_index?: number; chunk_id: string; section_id: string; offset: number }[]
+  context: { id: string; version: number; content: string }[]
+  result: { words: number; short_source?: boolean; paragraphs: { text: string; sources: string[] }[]
+    notes: { kind: string; text: string; chunk_id: string | null; context_version: number | null }[] } | null }
 
 export function ReadingPrivacy() {
   const [opened, setOpened] = useState(false)
@@ -33,10 +39,50 @@ export function ReadingPrivacy() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState('')
+  const [fixture, setFixture] = useState<Fixture>()
+  const [preparingBook, setPreparingBook] = useState(false)
+  const [reading, setReading] = useState<Run>()
+  const requestKeys = useRef<Record<string, string>>({})
   const book = sources.find(s => s.kind === 'book' && s.eligible)
   const base = '/reading-consent'
 
   const stale = checkStatus?.kind === 'stale'
+  const existingRun = history.find(h => h.id === preview?.id)?.essay_id
+  useEffect(() => {
+    if (!preparingBook || !preview) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const source = preview.selection.book.id
+    async function poll() {
+      try {
+        const next = await api<Fixture>(base + '/sources/' + source + '/prepare-book', { method: 'POST' })
+        if (!active) return
+        setFixture(next)
+        if (next.status === 'ready') { setPreparingBook(false); return }
+        if (next.status === 'failed' || next.status === 'delete_failed') {
+          setError('Не удалось подготовить тестовую книгу.'); setPreparingBook(false); return
+        }
+      } catch (e) { if (active) { setError(errorText(e)); setPreparingBook(false) }; return }
+      if (active) timer = setTimeout(poll, 1200)
+    }
+    void poll()
+    return () => { active = false; clearTimeout(timer) }
+  }, [preparingBook, preview?.id])
+  useEffect(() => {
+    if (!reading || !['queued', 'running'].includes(reading.status)) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const id = reading.id
+    async function poll() {
+      try {
+        const next = await api<Run>(base + '/runs/' + id)
+        if (active) { setReading(next); if (['queued', 'running'].includes(next.status)) timer = setTimeout(poll, 1200) }
+      } catch (e) { if (active) setError(errorText(e)) }
+    }
+    timer = setTimeout(poll, 1200)
+    return () => { active = false; clearTimeout(timer) }
+  }, [reading?.id, reading?.status])
+  async function openReading(id: string) { setReading(await api<Run>(base + '/runs/' + id)) }
   function changed() {
     setDirty(true); setAck(false)
     setCheckStatus(old => old?.kind === 'stale' ? old : undefined)
@@ -74,7 +120,8 @@ export function ReadingPrivacy() {
       book: { id: book.id, version: book.version }, mode, goal, pages, context, fragments,
       model, max_input_tokens: input, max_output_tokens: output,
     } })
-    setPreview(p); setDirty(false); setAck(false); setCheckStatus(undefined); await refreshHistory()
+    setPreview(p); setDirty(false); setAck(false); setCheckStatus(undefined)
+    setFixture(undefined); setPreparingBook(false); setReading(undefined); await refreshHistory()
   }
   async function load(id: string) {
     const p = await api<Preview>(base + '/previews/' + id)
@@ -82,6 +129,7 @@ export function ReadingPrivacy() {
     setModel(p.model); setInput(p.max_input_tokens); setOutput(p.max_output_tokens)
     setSelected(p.selection.context.map(c => c.id)); setFragments(p.selection.fragments)
     setPreview(p); setAck(false); setDirty(false); setCheckStatus(undefined)
+    setFixture(undefined); setPreparingBook(false); setReading(undefined)
   }
   async function checkCurrent(id: string) {
     try {
@@ -184,9 +232,42 @@ export function ReadingPrivacy() {
         await api<void>(base + '/previews/' + preview.id + '/revoke', { method: 'POST' })
         setPreview({ ...preview, state: 'revoked' }); await refreshHistory()
       })}>Отозвать согласие</button>}
+      {preview.state === 'confirmed' && !dirty && !stale && <>
+        <p>Запуск использует только выбранные вымышленные фрагменты. Внешний запрос не отправляется.</p>
+        <button type="button" disabled={busy || preparingBook} onClick={() => { setFixture(undefined); setPreparingBook(true) }}>
+          Подготовить тестовую книгу</button>
+        {preparingBook && <p role="status">Подготовка книги и анализа…</p>}
+        {existingRun ? <button type="button" onClick={() => void run(() => openReading(existingRun))}>
+          Открыть результат чтения</button> : <button type="button" disabled={busy || fixture?.status !== 'ready'} onClick={() => void run(async () => {
+          const key = requestKeys.current[preview.id] ??= crypto.randomUUID()
+          setReading(await api<Run>(base + '/previews/' + preview.id + '/launch', { method: 'POST',
+            body: { digest: preview.digest, request_key: key } }))
+          await refreshHistory()
+        })}>Запустить локальное чтение</button>}
+      </>}
       <a href={'/api' + base + '/previews/' + preview.id + '/metadata'} download="reading-consent.json">Экспорт метаданных JSON</a>
     </article>}
+    {reading && <article aria-label="Результат локального чтения">
+      <h5>Локальное чтение</h5>
+      <p>Снимок {reading.preview_id} · SHA-256 {reading.digest}</p>
+      <p role="status">{({ queued: 'В очереди', running: 'Выполняется', ready: 'Готово', failed: 'Заблокировано или ошибка' } as Record<string, string>)[reading.status]}</p>
+      {reading.error_code && <p role="alert">{reading.error_code === 'privacy_stale' ?
+        'Согласие отозвано, истекло или снимок изменился.' : 'Причина: ' + reading.error_code}</p>}
+      {reading.result && <>
+        <p>Объём {reading.result.words} слов</p>
+        {reading.result.short_source && <p>Выбранные фрагменты короче заданного объёма. Дополнительные события не добавлялись.</p>}
+        {reading.result.paragraphs.map((p, i) => <p key={i}>{p.text} {p.sources.map(id => {
+          const source = reading.fragment_map.find(f => f.chunk_id === id && (f.paragraph_index === undefined || f.paragraph_index === i))
+          return source && <a key={id} href={'/api/books/' + reading.book_id + '/sections/' + source.section_id + '?offset=' + source.offset}>
+            Источник {source.index + 1}</a>
+        })}</p>)}
+        {reading.result.notes.map((n, i) => <p key={i}>{n.kind} · {n.text}
+          {n.context_version && ' · версия контекста ' + n.context_version}</p>)}
+        {reading.context.map(c => <p key={c.id}>Снимок портрета · v{c.version} · {c.content}</p>)}
+      </>}
+    </article>}
     <details><summary>Локальные снимки</summary>{history.map(h => <div key={h.id}>
+      {h.essay_id && <button type="button" disabled={busy} onClick={() => void run(() => openReading(h.essay_id!))}>Открыть результат чтения</button>}
       <button type="button" disabled={busy || h.state === 'expired'} onClick={() => void run(() => load(h.id))}>
         {({ prepared: 'Подготовлен', confirmed: 'Подтверждён', revoked: 'Отозван', expired: 'Истёк' })[h.state]} · {h.id.slice(0, 8)}</button>
       {h.state === 'confirmed' && <button type="button" disabled={busy} onClick={() => void run(async () => {

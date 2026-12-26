@@ -3,6 +3,7 @@ import { api, ApiError, errorText } from '../api'
 import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
 import { WorkPanel } from './WorkPanel'
 import { ReadingPanel } from './ReadingPanel'
+import { ReadingPrivacy } from './ReadingPrivacy'
 import './library.css'
 
 function message(error: unknown) {
@@ -84,6 +85,7 @@ export function Library({ source, openPortrait }: { source?: LibrarySource; open
 
   return <section className="library">
     <h2>Библиотека</h2>
+    <ReadingPrivacy />
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="library-layout">

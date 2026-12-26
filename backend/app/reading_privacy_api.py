@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response
 
-from . import reading_privacy as privacy
+from . import reading_privacy as privacy, consented_reading as consent
 from .db import Database
 from .dependencies import get_database, owner_id
 
@@ -18,6 +18,22 @@ def demo(owner: Owner, db: Db):
         return privacy.demo(conn, owner)
 
 
+@router.post("/sources/{source_id}/prepare-book")
+def prepare_book(source_id: UUID, owner: Owner, db: Db):
+    return consent.fixture_state(db, owner, source_id)
+
+
+@router.post("/previews/{preview_id}/launch", status_code=202)
+def launch(preview_id: UUID, fields: consent.Launch, owner: Owner, db: Db):
+    return consent.launch(db, owner, preview_id, fields)
+
+
+@router.get("/runs/{essay_id}")
+def run(essay_id: UUID, owner: Owner, db: Db):
+    with db.connect() as conn:
+        return consent.result(conn, owner, essay_id)
+
+
 @router.post("/sources/{source_id}/revise")
 def revise(source_id: UUID, owner: Owner, db: Db):
     with db.connect() as conn:
@@ -26,8 +42,7 @@ def revise(source_id: UUID, owner: Owner, db: Db):
 
 @router.delete("/sources/{source_id}")
 def remove_source(source_id: UUID, owner: Owner, db: Db):
-    with db.connect() as conn:
-        return privacy.change_source(conn, owner, source_id, delete=True)
+    return consent.remove_source(db, owner, source_id)
 
 
 @router.post("/previews")
@@ -39,9 +54,11 @@ def prepare(fields: privacy.PreviewRequest, owner: Owner, db: Db):
 @router.get("/previews")
 def list_previews(owner: Owner, db: Db, offset: Annotated[int, Query(ge=0)] = 0):
     with db.connect() as conn:
-        return conn.execute("""SELECT id,CASE WHEN expires_at <= now() AND state <> 'revoked'
-            THEN 'expired' ELSE state END AS state,expires_at,created_at FROM reading_privacy_previews
-            WHERE owner_id=%s ORDER BY created_at DESC,id LIMIT 20 OFFSET %s""", (owner, offset)).fetchall()
+        return conn.execute("""SELECT p.id,CASE WHEN p.expires_at <= now() AND p.state <> 'revoked'
+            THEN 'expired' ELSE p.state END AS state,p.expires_at,p.created_at,r.essay_id
+            FROM reading_privacy_previews p LEFT JOIN reading_consent_runs r
+            ON (r.owner_id,r.preview_id)=(p.owner_id,p.id)
+            WHERE p.owner_id=%s ORDER BY p.created_at DESC,p.id LIMIT 20 OFFSET %s""", (owner, offset)).fetchall()
 
 
 @router.get("/previews/{preview_id}")
