@@ -18,7 +18,7 @@ const scenarioDescriptions: Record<Scenario, string> = {
   debate: 'Сравнение позиций и границ их применимости.',
 }
 
-export function Interviews() {
+export function Interviews({ initialSession, initialReflection }: { initialSession?: string; initialReflection?: string }) {
   const [mode, setMode] = useState<Mode>('interview')
   const [usePortrait, setUsePortrait] = useState(true)
   const [acknowledged, setAcknowledged] = useState(false)
@@ -32,6 +32,14 @@ export function Interviews() {
   const [notice, setNotice] = useState('')
   const creation = useRef<{ signature: string; key: string }>(undefined)
   const privateId = view?.session.mode === 'private' ? view.session.id : undefined
+
+  useEffect(() => {
+    if (!initialSession) return
+    let active = true
+    api<ConversationView>(`/interviews/${initialSession}`).then(value => { if (active) setView(value) })
+      .catch(problem => { if (active) setError(errorText(problem)) })
+    return () => { active = false }
+  }, [initialSession])
 
   useEffect(() => {
     let active = true
@@ -156,14 +164,15 @@ export function Interviews() {
         </li>)}</ul> : <p>Сохранённых бесед пока нет.</p>}
       </aside>
       {view && settings && <Conversation key={view.session.id} view={view} settings={settings} show={show} remove={remove}
+        initialReflection={view.session.id === initialSession ? initialReflection : undefined}
         onGone={() => { setView(undefined); setNotice('Приватная беседа завершена. Начните новую беседу.') }} />}
     </div>
   </section>
 }
 
-export function Conversation({ view, settings, show, remove, onGone, discussion = false }: {
+export function Conversation({ view, settings, show, remove, onGone, discussion = false, initialReflection }: {
   view: ConversationView; settings: InterviewSettings; show: (value: ConversationView) => void
-  remove: (session: Session) => Promise<void>; onGone: () => void; discussion?: boolean
+  remove: (session: Session) => Promise<void>; onGone: () => void; discussion?: boolean; initialReflection?: string
 }) {
   const { session, messages, operations } = view
   const isDiscussion = discussion || !!session.is_discussion
@@ -330,7 +339,7 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
     </div>}
     {session.mode === 'interview' && <Candidates sessionId={session.id} revision={session.version} />}
     {(session.mode === 'free' || session.mode === 'private') &&
-      <ConversationTools view={view} show={show} locked={sending || pending || mutating} />}
+      <ConversationTools view={view} show={show} locked={sending || pending || mutating} initialReflection={initialReflection} />}
     {session.mode === 'free' && ((session.scenario ?? 'general') !== 'general' || view.scenario_events?.some(e => e.scenario !== 'general')) &&
       <Candidates sessionId={session.id} revision={session.version} />}
   </section>

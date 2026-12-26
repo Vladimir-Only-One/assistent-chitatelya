@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
 import { scenarioLabels, sessionPath, type ConversationView, type Scenario } from './types'
 
-export function ConversationTools({ view, show, locked }: {
-  view: ConversationView; show: (view: ConversationView) => void; locked: boolean
+export function ConversationTools({ view, show, locked, initialReflection }: {
+  view: ConversationView; show: (view: ConversationView) => void; locked: boolean; initialReflection?: string
 }) {
   const { session } = view
   const [changing, setChanging] = useState(false)
@@ -18,6 +18,9 @@ export function ConversationTools({ view, show, locked }: {
   const [notice, setNotice] = useState('')
   const changeKey = useRef(crypto.randomUUID())
   const saveKey = useRef(crypto.randomUUID())
+  useEffect(() => {
+    if (initialReflection) document.getElementById(`conversation-reflection-${initialReflection}`)?.scrollIntoView?.()
+  }, [initialReflection, view.reflections])
   async function run(action: () => Promise<void>) {
     setBusy(true); setError(''); setNotice('')
     try { await action() } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
@@ -60,7 +63,8 @@ export function ConversationTools({ view, show, locked }: {
         <button disabled={busy || !content.trim()}>Сохранить</button>
         <button type="button" onClick={() => setSaving(false)}>Отмена</button>
       </form>}
-      {!!view.reflections?.length && <ul>{view.reflections.map(item => <li key={item.id}>
+      {!!view.reflections?.length && <ul>{view.reflections.map(item => <li key={item.id}
+        id={`conversation-reflection-${item.id}`} aria-label={item.id === initialReflection ? 'Выбранная запись' : undefined}>
         <strong>{item.kind === 'question' ? 'Вопрос' : 'Размышление'}</strong> · {item.content}
         {deleting === item.id ? <p>Удалить запись? <button disabled={busy} onClick={() => void run(async () => {
           show(await api<ConversationView>(sessionPath(session, `/reflections/${item.id}`), { method: 'DELETE' }))

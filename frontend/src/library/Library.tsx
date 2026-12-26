@@ -9,7 +9,9 @@ function message(error: unknown) {
   return error instanceof ApiError ? bookErrors[error.code ?? ''] ?? error.message : errorText(error)
 }
 
-export function Library({ source }: { source?: { book: string; essay: string } }) {
+export type LibrarySource = { book: string; essay?: string; section?: string; offset?: number }
+
+export function Library({ source }: { source?: LibrarySource }) {
   const [books, setBooks] = useState<Book[]>([])
   const [selected, setSelected] = useState<string | undefined>(source?.book)
   const [detail, setDetail] = useState<BookDetail>()
@@ -110,12 +112,15 @@ export function Library({ source }: { source?: { book: string; essay: string } }
         </li>)}</ul> : <p>Книг по выбранным условиям нет.</p>}
       </aside>
       {detail && detail.id === selected && <BookCard key={detail.id} book={detail} changed={changed}
-        initialEssay={source?.book === detail.id ? source.essay : undefined} />}
+        initialEssay={source?.book === detail.id ? source.essay : undefined}
+        initialSection={source?.book === detail.id ? source.section : undefined} initialOffset={source?.offset} />}
     </div>
   </section>
 }
 
-function BookCard({ book, changed, initialEssay }: { book: BookDetail; changed: (book?: BookDetail) => void; initialEssay?: string }) {
+function BookCard({ book, changed, initialEssay, initialSection, initialOffset }: {
+  book: BookDetail; changed: (book?: BookDetail) => void; initialEssay?: string; initialSection?: string; initialOffset?: number
+}) {
   const [editing, setEditing] = useState(false)
   const [fields, setFields] = useState({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' })
   const [section, setSection] = useState<Section>()
@@ -140,6 +145,12 @@ function BookCard({ book, changed, initialEssay }: { book: BookDetail; changed: 
       setSection(next); setPart(result)
     })
   }
+  useEffect(() => {
+    const target = book.sections.find(row => row.id === initialSection)
+    if (target) read(target, initialOffset ?? 0)
+    // The card is keyed by book and mounted when navigating to a source.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSection, initialOffset])
   return <article className="library-card">
     <h3>{book.title}</h3>
     <p>{book.author} · {book.format.toUpperCase()} · {statusLabels[book.status]}</p>

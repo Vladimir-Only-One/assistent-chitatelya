@@ -1,0 +1,12 @@
+.knowledge-layout { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 1.5rem; align-items: start; }
+.knowledge-form { display: grid; gap: .65rem; }
+.knowledge-form label { display: grid; gap: .25rem; }
+.knowledge-form textarea { min-height: 5rem; }
+.knowledge-tabs, .knowledge-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0; }
+.knowledge-list { list-style: none; padding: 0; display: grid; gap: .4rem; }
+.knowledge-list button { width: 100%; text-align: left; }
+.knowledge-card { padding: 1rem; border: 1px solid #8794a766; border-radius: .6rem; overflow-wrap: anywhere; }
+.knowledge-card section { margin-top: 1.5rem; }
+.knowledge-card li { margin-bottom: .7rem; }
+.knowledge-warning { padding: .8rem; border: 1px solid #b46b35; border-radius: .4rem; }
+@media (max-width: 760px) { .knowledge-layout { grid-template-columns: 1fr; } }

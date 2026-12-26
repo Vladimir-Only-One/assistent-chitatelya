@@ -81,7 +81,7 @@ export function SelectionActions({ selection }: { selection: Selection }) {
   </div>
 }
 
-export function Reflections({ openSource }: { openSource: (book: string, essay: string) => void }) {
+export function Reflections({ openSource, initialId }: { openSource: (book: string, essay: string) => void; initialId?: string }) {
   const [rows, setRows] = useState<Reflection[]>([])
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState('')
@@ -93,6 +93,9 @@ export function Reflections({ openSource }: { openSource: (book: string, essay: 
   const [busy, setBusy] = useState(false)
   const keys = useRef(new Map<string, string>())
   const [revision, setRevision] = useState(0)
+  useEffect(() => {
+    if (initialId && rows.some(row => row.id === initialId)) document.getElementById(`reflection-${initialId}`)?.scrollIntoView?.()
+  }, [initialId, rows])
   useEffect(() => {
     let active = true
     const params = new URLSearchParams({ query, ...(status ? { status } : {}) })
@@ -120,7 +123,7 @@ export function Reflections({ openSource }: { openSource: (book: string, essay: 
     </select></label>
     {error && <p role="alert">{error}</p>}
     {!rows.length && <p>Записей нет.</p>}
-    <ul>{rows.map(row => <li key={row.id}><article>
+    <ul>{rows.map(row => <li key={row.id}><article id={`reflection-${row.id}`} aria-label={row.id === initialId ? 'Выбранная запись' : undefined}>
       <h3>{row.kind === 'question' ? 'Вопрос' : 'Размышление'} · {row.status === 'open' ? 'Открыто' : 'Закрыто'}</h3>
       <p>{row.content}</p><small>{row.book_title} · {new Date(row.updated_at).toLocaleString('ru-RU')}</small>
       <div className="library-actions">

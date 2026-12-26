@@ -5,15 +5,30 @@ import { Jobs } from './Jobs'
 import { Interests } from './interests/Interests'
 import { Portrait } from './portrait/Portrait'
 import { Interviews } from './interview/Interviews'
-import { Library } from './library/Library'
+import { Library, type LibrarySource } from './library/Library'
 import { Reflections } from './discussion/Discussion'
+import { KnowledgeMap } from './knowledge/KnowledgeMap'
+import type { KnowledgeSource } from './knowledge/types'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
-  const [source, setSource] = useState<{ book: string; essay: string }>()
+  const [source, setSource] = useState<LibrarySource>()
+  const [reflectionId, setReflectionId] = useState<string>()
+  const [interviewId, setInterviewId] = useState<string>()
+  const [interviewReflectionId, setInterviewReflectionId] = useState<string>()
   const [status, setStatus] = useState<Readiness | null>()
+
+  function openKnowledgeSource(src: KnowledgeSource) {
+    if (src.source_type === 'book_fragment' && src.book_id) {
+      setSource({ book: src.book_id, section: src.section_id ?? undefined, offset: src.offset_char ?? undefined }); setTab('library')
+    } else if (src.source_type === 'reading_reflection' && src.record_id) {
+      setReflectionId(src.record_id); setTab('reflections')
+    } else if (src.source_type === 'conversation_reflection' && src.session_id) {
+      setInterviewId(src.session_id); setInterviewReflectionId(src.record_id ?? undefined); setTab('interview')
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -51,17 +66,19 @@ export function App() {
         <nav className="tabs" aria-label="Разделы">
           <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
           <button aria-pressed={tab === 'portrait'} onClick={() => setTab('portrait')}>Мой портрет</button>
-          <button aria-pressed={tab === 'interview'} onClick={() => setTab('interview')}>Интервью</button>
+          <button aria-pressed={tab === 'interview'} onClick={() => { setInterviewId(undefined); setInterviewReflectionId(undefined); setTab('interview') }}>Интервью</button>
           <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
-          <button aria-pressed={tab === 'reflections'} onClick={() => setTab('reflections')}>Вопросы и размышления</button>
+          <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
+          <button aria-pressed={tab === 'knowledge'} onClick={() => setTab('knowledge')}>Карта знаний</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
         {tab === 'interests' && <Interests />}
         {tab === 'portrait' && <Portrait />}
-        {tab === 'interview' && <Interviews />}
+        {tab === 'interview' && <Interviews initialSession={interviewId} initialReflection={interviewReflectionId} />}
         {tab === 'library' && <Library source={source} />}
-        {tab === 'reflections' && <Reflections openSource={(book, essay) => { setSource({ book, essay }); setTab('library') }} />}
+        {tab === 'reflections' && <Reflections initialId={reflectionId} openSource={(book, essay) => { setSource({ book, essay }); setTab('library') }} />}
+        {tab === 'knowledge' && <KnowledgeMap openSource={openKnowledgeSource} />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>
