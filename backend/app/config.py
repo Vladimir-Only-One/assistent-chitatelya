@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     external_provider: Literal["fixture", "disabled"] = "fixture"
     external_requests_per_day: int = Field(default=20, ge=1, le=1000)
     external_daily_budget: Decimal = Field(default=Decimal("0"), ge=0, le=10000, decimal_places=6)
+    voice_provider: Literal["fixture", "disabled"] = "fixture"
+    voice_max_bytes: int = Field(default=4 * 1024 * 1024, ge=1024, le=8 * 1024 * 1024)
+    voice_max_seconds: int = Field(default=30, ge=1, le=60)
+    voice_requests_per_day: int = Field(default=30, ge=1, le=1000)
+    voice_daily_budget: Decimal = Field(default=Decimal("0"), ge=0, le=10000, decimal_places=6)
     chat_max_chars: int = Field(default=1000, ge=100, le=2000)
     chat_history_chars: int = Field(default=3000, ge=0, le=10000)
     chat_requests_per_minute: int = Field(default=8, ge=1, le=60)

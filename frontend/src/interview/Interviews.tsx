@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, dateTime, errorLabels, errorText } from '../api'
 import { Candidates } from './Candidates'
 import { ConversationTools } from './ConversationTools'
+import { SpeakButton, VoicePanel } from '../voice/VoicePanel'
+import { useVoice } from '../voice/useVoice'
 import { modeLabels, scenarioLabels, sessionPath, type ConversationView, type InterviewSettings, type Mode, type Scenario, type Session } from './types'
 import './interview.css'
 
@@ -177,6 +179,8 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
   const { session, messages, operations } = view
   const isDiscussion = discussion || !!session.is_discussion
   const [draft, setDraft] = useState('')
+  const voice = useVoice(session.id, session.mode === 'private', text =>
+    setDraft(current => current.trim() ? current + '\n' + text : text))
   const [error, setError] = useState('')
   const [topicNotice, setTopicNotice] = useState('')
   const [sending, setSending] = useState(false)
@@ -286,9 +290,10 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
     {session.status === 'completed' && <p role="status">{isDiscussion ? 'Обсуждение завершено. История сохранена.' : 'Беседа завершена. История сохранена.'}</p>}
     {session.goal && <p>Цель · {session.goal}</p>}
     <ol className="interview-messages" aria-label="Реплики беседы">
-      <li><strong>Собеседник</strong><p>{session.opening}</p></li>
+      <li><strong>Собеседник</strong><p>{session.opening}</p><SpeakButton voice={voice} /></li>
       {messages.map(message => <li key={message.id} className={message.role}>
         <strong>{message.role === 'user' ? 'Вы' : 'Собеседник'}</strong><p>{message.content}</p>
+        {message.role === 'assistant' && <SpeakButton voice={voice} message={message.id} />}
       </li>)}
     </ol>
     {session.pending_permission && session.status !== 'completed' && <div className="interview-actions">
@@ -296,6 +301,7 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
       <button disabled={mutating} onClick={() => void change('/topic', 'decline')}>Отказаться от темы</button>
     </div>}
     {topicNotice && <p role="status">{topicNotice}</p>}
+    <VoicePanel voice={voice} privateSession={session.mode === 'private'} active={ready} />
     <form className="interview-form" onSubmit={event => { event.preventDefault(); void send() }}>
       {session.status !== 'completed' && <label>Ваша реплика<textarea value={draft} maxLength={settings.max_chars} onChange={event => setDraft(event.target.value)} /></label>}
       <div className="interview-actions">

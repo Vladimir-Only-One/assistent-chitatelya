@@ -13,11 +13,12 @@ MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 class LocalRequests:
-    def __init__(self, app, origin: str, book_max_bytes: int = 20 * 1024 * 1024):
+    def __init__(self, app, origin: str, book_max_bytes: int = 20 * 1024 * 1024, voice_max_bytes: int = 4 * 1024 * 1024):
         self.app = app
         self.origin = origin
         self.host = urlsplit(origin).netloc
         self.book_body_limit = book_max_bytes + 65536
+        self.voice_body_limit = voice_max_bytes
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -57,6 +58,8 @@ class LocalRequests:
             limit = MAX_BODY_BYTES
             if scope["path"] == "/api/books" and method == "POST":
                 limit = self.book_body_limit
+            elif scope["path"] in ("/api/voice/transcribe", "/api/voice/clips") and method == "POST":
+                limit = self.voice_body_limit
             elif (scope["path"] == "/api/book-connections" and method == "POST") or (
                 scope["path"].startswith("/api/book-connections/") and method == "PATCH"
             ):
@@ -75,6 +78,8 @@ class LocalRequests:
             content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
             allowed = content_type == "application/json" or (
                 scope["path"] == "/api/books" and method == "POST" and content_type == "multipart/form-data"
+            ) or (
+                scope["path"] in ("/api/voice/transcribe", "/api/voice/clips") and method == "POST" and content_type == "audio/wav"
             )
             if body and not allowed:
                 await reject("invalid_request")

@@ -1,0 +1,4 @@
+.voice-panel { border: 1px solid #c9d4d7; border-radius: 8px; padding: 1rem; margin: .75rem 0; background: #f5f8f8; }
+.voice-panel label { display: block; margin: .5rem 0; }
+.voice-panel button { margin: .2rem .35rem .2rem 0; }
+.voice-panel [role="alert"] { color: #8b2929; }

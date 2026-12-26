@@ -26,6 +26,9 @@ from .book_connections_api import router as book_connections_router
 from .external_api import router as external_router
 from .external_provider import FixtureExternalSearch
 from .recommendations_api import router as recommendations_router
+from .voice_api import router as voice_router
+from .voice_provider import FixtureAudio
+from . import voice
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
@@ -43,9 +46,13 @@ async def lifespan(app: FastAPI):
 
     async def expire():
         while True:
-            await asyncio.sleep(30)
             with sessions.lock:
                 sessions.sweep()
+            try:
+                await asyncio.to_thread(voice.purge, app.state.db)
+            except psycopg.Error:
+                pass
+            await asyncio.sleep(30)
 
     timer = asyncio.create_task(expire())
     try:
@@ -68,7 +75,9 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
         OpenAIInterview(OpenAIResponses(settings)) if settings.interview_provider == "openai" else FixtureInterview())
     app.state.private_interviews = PrivateSessions()
     app.state.external_search_provider = FixtureExternalSearch() if settings.external_provider == "fixture" else None
-    app.add_middleware(LocalRequests, origin=settings.app_origin, book_max_bytes=settings.book_max_bytes)
+    app.state.voice_provider = FixtureAudio() if settings.voice_provider == "fixture" else None
+    app.add_middleware(LocalRequests, origin=settings.app_origin, book_max_bytes=settings.book_max_bytes,
+                       voice_max_bytes=settings.voice_max_bytes)
 
     def handle_problem(code: str) -> Callable:
         async def handler(request: Request, _error: Exception):
@@ -102,6 +111,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(book_connections_router)
     app.include_router(external_router)
     app.include_router(recommendations_router)
+    app.include_router(voice_router)
 
     @app.get("/api/health")
     def health():

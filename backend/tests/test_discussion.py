@@ -268,5 +268,5 @@ def test_migration_007_preserves_data(test_settings):
                         VALUES (%s,'belief','Тестовое основание','direct_statement','current')""", (owner,))
     migrate(db)
     with db.connect() as conn:
-        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 14
+        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 15
         assert conn.execute("SELECT content FROM portrait_items WHERE owner_id=%s", (owner,)).fetchone()["content"] == "Тестовое основание"
