@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
 import { SelectionActions } from '../discussion/Discussion'
 import { ReadingComparison } from './ReadingComparison'
+import { ReadingPrivacy } from './ReadingPrivacy'
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
@@ -141,6 +142,7 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
 
   return <section className="work-panel reading-panel" aria-label="Персональное чтение">
     <h4>Персональное чтение</h4>
+    <ReadingPrivacy />
     <button type="button" onClick={() => { setHistorical(!historical); setHistoryAt(''); setDateInput('');
       setSourceEssay(''); setEventOffset(0); invalidate() }}>
       {historical ? 'Вернуться к текущему чтению' : 'Перечитывая себя'}</button>

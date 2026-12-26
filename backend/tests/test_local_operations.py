@@ -241,3 +241,32 @@ def test_powershell_backup_verify_restore(isolated_source, tmp_path):
         with ops.connect_local(admin, autocommit=True) as conn:
             if conn.execute("SELECT 1 FROM pg_database WHERE datname=%s", (target,)).fetchone():
                 conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(target)))
+
+
+def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path, monkeypatch):
+    source, storage, binary, admin = isolated_source
+    clone = "reader_ops_test_" + uuid4().hex
+    target = "reader_restore_" + uuid4().hex
+    clone_dsn = make_conninfo(source, dbname=clone)
+    with ops.connect_local(admin, autocommit=True) as conn:
+        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(
+            sql.Identifier(clone), sql.Identifier(conninfo_to_dict(source)["dbname"])))
+    try:
+        with ops.connect_local(clone_dsn) as conn:
+            conn.execute("DROP TABLE reading_privacy_preview_sources, reading_privacy_previews, "
+                         "reading_privacy_sources, reading_privacy_demos")
+            conn.execute("DELETE FROM schema_migrations WHERE version=19")
+        with monkeypatch.context() as patch:
+            patch.setattr(ops, "SCHEMA_VERSION", 18)
+            manifest = ops.create_backup(clone_dsn, storage, binary, tmp_path / "legacy")
+        assert manifest["schema_version"] == 18
+        assert ops.verify_backup(tmp_path / "legacy", binary)["schema_version"] == 18
+        assert ops.restore_isolated(clone_dsn, tmp_path / "legacy", binary, target,
+                                    tmp_path / "restored", storage) == manifest["counts"]
+        with ops.connect_local(make_conninfo(source, dbname=target)) as conn:
+            assert ops.schema_and_counts(conn)[0] == 19
+    finally:
+        with ops.connect_local(admin, autocommit=True) as conn:
+            for name in (target, clone):
+                if conn.execute("SELECT 1 FROM pg_database WHERE datname=%s", (name,)).fetchone():
+                    conn.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(name)))

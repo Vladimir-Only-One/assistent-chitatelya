@@ -139,9 +139,10 @@ def pg_tool(binary, name, args, dsn=None):
     return result.stdout
 
 
-def schema_and_counts(conn):
+def schema_and_counts(conn, expected_version=None):
+    expected_version = SCHEMA_VERSION if expected_version is None else expected_version
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
-    if versions != list(range(1, SCHEMA_VERSION + 1)):
+    if versions != list(range(1, expected_version + 1)):
         raise OperationError("Unsupported database schema version.")
     counts = {}
     for table in COUNTS:
@@ -233,7 +234,8 @@ def verify_backup(directory, binary):
     try:
         manifest_path = checked_path(directory / "manifest.json")
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if (manifest["format"] != FORMAT or manifest["schema_version"] != SCHEMA_VERSION
+        if (manifest["format"] != FORMAT or type(manifest["schema_version"]) is not int
+                or not 18 <= manifest["schema_version"] <= SCHEMA_VERSION
                 or set(manifest["counts"]) != set(COUNTS)
                 or not all(type(v) is int and v >= 0 for v in manifest["counts"].values())
                 or type(manifest["postgres_major"]) is not int
@@ -305,7 +307,7 @@ def restore_isolated(dsn, directory, binary, target_name, target_storage, source
         elif name == "ai-policy.json":
             shutil.copyfile(directory / name, target_storage / name)
     with connect_local(target_dsn, connect_timeout=5) as conn:
-        version, counts = schema_and_counts(conn)
+        version, counts = schema_and_counts(conn, manifest["schema_version"])
         if version != manifest["schema_version"] or counts != manifest["counts"]:
             raise OperationError("Restored database counts do not match.")
         originals = books(conn)
