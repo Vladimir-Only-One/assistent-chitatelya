@@ -220,4 +220,4 @@ def test_migration_009_preserves_free_conversation(test_settings):
         assert row == {"scenario": "general", "goal": "Прежняя цель", "status": "paused"}
         event = conn.execute("SELECT scenario,goal FROM interview_scenario_events WHERE session_id=%s", (session,)).fetchone()
         assert event == {"scenario": "general", "goal": "Прежняя цель"}
-        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 13
+        assert conn.execute("SELECT max(version) AS n FROM schema_migrations").fetchone()["n"] == 14

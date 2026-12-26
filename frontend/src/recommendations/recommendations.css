@@ -1,0 +1,12 @@
+.recommendations { max-width: 900px; margin: 0 auto; }
+.recommendations fieldset, .recommendation-card, .recommendations > form {
+  border: 1px solid #c9d4d7; border-radius: 8px; padding: 1rem; margin: 1rem 0;
+}
+.recommendation-card { background: #f5f8f8; }
+.recommendations label { display: block; margin: .45rem 0; }
+.recommendation-topics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.recommendations label input:not([type="checkbox"]), .recommendations textarea {
+  display: block; width: min(100%, 38rem); margin-top: .3rem; padding: .5rem; box-sizing: border-box;
+}
+.recommendations small { color: #435b60; }
+.recommendations [role="alert"] { color: #8b2929; }

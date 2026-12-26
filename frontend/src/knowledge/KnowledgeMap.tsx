@@ -6,15 +6,16 @@ import './knowledge.css'
 
 const label = (item: Item) => 'name' in item ? item.name : `${item.from_name} · ${edgeLabels[item.kind]} · ${item.to_name}`
 
-export function KnowledgeMap({ openSource }: { openSource: (source: KnowledgeSource) => void }) {
-  const [group, setGroup] = useState<Group>('nodes')
+export function KnowledgeMap({ openSource, initial }: { openSource: (source: KnowledgeSource) => void;
+  initial?: { group: Group; id: string } }) {
+  const [group, setGroup] = useState<Group>(initial?.group ?? 'nodes')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [status, setStatus] = useState('')
   const [sourceType, setSourceType] = useState('')
   const [rows, setRows] = useState<Item[]>([])
   const [nodes, setNodes] = useState<Node[]>([])
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(initial?.id)
   const [detail, setDetail] = useState<Item>()
   const [editing, setEditing] = useState(false)
   const [creating, setCreating] = useState(false)

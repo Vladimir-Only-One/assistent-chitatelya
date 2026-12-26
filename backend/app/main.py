@@ -25,6 +25,7 @@ from .knowledge_api import router as knowledge_router
 from .book_connections_api import router as book_connections_router
 from .external_api import router as external_router
 from .external_provider import FixtureExternalSearch
+from .recommendations_api import router as recommendations_router
 from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
@@ -100,6 +101,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(knowledge_router)
     app.include_router(book_connections_router)
     app.include_router(external_router)
+    app.include_router(recommendations_router)
 
     @app.get("/api/health")
     def health():

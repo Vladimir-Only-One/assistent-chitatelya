@@ -7,10 +7,10 @@ import { PortraitForm } from './PortraitForm'
 import { actualityLabels, confirmationLabels, type Item, kindLabels, originLabels, shortText, type Summary } from './types'
 import './portrait.css'
 
-export function Portrait() {
+export function Portrait({ initial }: { initial?: string } = {}) {
   const [items, setItems] = useState<Summary[]>()
   const [topics, setTopics] = useState<Topic[]>([])
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(initial)
   const [detail, setDetail] = useState<Item>()
   const [mode, setMode] = useState<'view' | 'create' | 'edit'>('view')
   const [kind, setKind] = useState('')
@@ -43,6 +43,8 @@ export function Portrait() {
       if (request === detailRequest.current) setDetail(item)
     } catch (error) { if (request === detailRequest.current) setDetailError(errorText(error)) }
   }, [])
+
+  useEffect(() => { if (initial) void loadDetail(initial) }, [initial, loadDetail])
 
   useEffect(() => {
     let active = true

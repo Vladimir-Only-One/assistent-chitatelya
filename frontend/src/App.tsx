@@ -11,8 +11,10 @@ import { KnowledgeMap } from './knowledge/KnowledgeMap'
 import type { KnowledgeSource } from './knowledge/types'
 import { BookConnections } from './bookConnections/BookConnections'
 import { ExternalSources } from './external/ExternalSources'
+import { Recommendations } from './recommendations/Recommendations'
+import type { SourceKind } from './recommendations/types'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -21,6 +23,16 @@ export function App() {
   const [interviewId, setInterviewId] = useState<string>()
   const [interviewReflectionId, setInterviewReflectionId] = useState<string>()
   const [status, setStatus] = useState<Readiness | null>()
+  const [recSource, setRecSource] = useState<{ kind: SourceKind; id: string }>()
+
+  function openRecommendation(kind: SourceKind, id: string) {
+    setRecSource({ kind, id })
+    if (kind === 'book') { setSource({ book: id }); setTab('library') }
+    else if (kind === 'knowledge' || kind === 'edge') setTab('knowledge')
+    else if (kind === 'connection') setTab('connections')
+    else if (kind === 'interest') setTab('interests')
+    else if (kind === 'portrait') setTab('portrait')
+  }
 
   function openKnowledgeSource(src: KnowledgeSource) {
     if (src.source_type === 'book_fragment' && src.book_id) {
@@ -66,27 +78,31 @@ export function App() {
           </>}
         </section>
         <nav className="tabs" aria-label="Разделы">
-          <button aria-pressed={tab === 'interests'} onClick={() => setTab('interests')}>Карта интересов</button>
-          <button aria-pressed={tab === 'portrait'} onClick={() => setTab('portrait')}>Мой портрет</button>
+          <button aria-pressed={tab === 'interests'} onClick={() => { setRecSource(undefined); setTab('interests') }}>Карта интересов</button>
+          <button aria-pressed={tab === 'portrait'} onClick={() => { setRecSource(undefined); setTab('portrait') }}>Мой портрет</button>
           <button aria-pressed={tab === 'interview'} onClick={() => { setInterviewId(undefined); setInterviewReflectionId(undefined); setTab('interview') }}>Интервью</button>
           <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
           <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
-          <button aria-pressed={tab === 'knowledge'} onClick={() => setTab('knowledge')}>Карта знаний</button>
-          <button aria-pressed={tab === 'connections'} onClick={() => setTab('connections')}>Связи книг</button>
+          <button aria-pressed={tab === 'knowledge'} onClick={() => { setRecSource(undefined); setTab('knowledge') }}>Карта знаний</button>
+          <button aria-pressed={tab === 'connections'} onClick={() => { setRecSource(undefined); setTab('connections') }}>Связи книг</button>
           <button aria-pressed={tab === 'external'} onClick={() => setTab('external')}>Внешние источники</button>
+          <button aria-pressed={tab === 'recommendations'} onClick={() => setTab('recommendations')}>Рекомендации</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
-        {tab === 'interests' && <Interests />}
-        {tab === 'portrait' && <Portrait />}
+        {tab === 'interests' && <Interests initial={recSource?.kind === 'interest' ? recSource.id : undefined} />}
+        {tab === 'portrait' && <Portrait initial={recSource?.kind === 'portrait' ? recSource.id : undefined} />}
         {tab === 'interview' && <Interviews initialSession={interviewId} initialReflection={interviewReflectionId} />}
         {tab === 'library' && <Library source={source} />}
         {tab === 'reflections' && <Reflections initialId={reflectionId} openSource={(book, essay) => { setSource({ book, essay }); setTab('library') }} />}
-        {tab === 'knowledge' && <KnowledgeMap openSource={openKnowledgeSource} />}
-        {tab === 'connections' && <BookConnections openSource={(book, section, offset) => {
+        {tab === 'knowledge' && <KnowledgeMap openSource={openKnowledgeSource}
+          initial={recSource?.kind === 'knowledge' || recSource?.kind === 'edge'
+            ? { group: recSource.kind === 'edge' ? 'edges' : 'nodes', id: recSource.id } : undefined} />}
+        {tab === 'connections' && <BookConnections initial={recSource?.kind === 'connection' ? recSource.id : undefined} openSource={(book, section, offset) => {
           setSource({ book, section, offset }); setTab('library')
         }} />}
         {tab === 'external' && <ExternalSources />}
+        {tab === 'recommendations' && <Recommendations openSource={openRecommendation} />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>

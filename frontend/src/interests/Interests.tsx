@@ -5,9 +5,9 @@ import { TopicCreator, TopicEditor } from './TopicForms'
 import { orderTopics, statusLabels, type Topic } from './types'
 import './interests.css'
 
-export function Interests() {
+export function Interests({ initial }: { initial?: string } = {}) {
   const [topics, setTopics] = useState<Topic[]>()
-  const [selectedId, setSelectedId] = useState<string>()
+  const [selectedId, setSelectedId] = useState<string | undefined>(initial)
   const [newUnder, setNewUnder] = useState<string>()
   const [search, setSearch] = useState('')
   const [loadError, setLoadError] = useState('')

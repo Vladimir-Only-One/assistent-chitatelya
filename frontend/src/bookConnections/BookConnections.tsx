@@ -4,10 +4,11 @@ import { fragmentKey, locationLabel, statusLabel, type BookChoice, type Connecti
   type FragmentKey, type FragmentOption, type Values } from './types'
 import './connections.css'
 
-export function BookConnections({ openSource }: { openSource: (book: string, section: string, offset: number) => void }) {
+export function BookConnections({ openSource, initial }: { openSource: (book: string, section: string, offset: number) => void;
+  initial?: string }) {
   const [rows, setRows] = useState<ConnectionList[]>([])
   const [books, setBooks] = useState<BookChoice[]>([])
-  const [selected, setSelected] = useState<string>()
+  const [selected, setSelected] = useState<string | undefined>(initial)
   const [detail, setDetail] = useState<Connection>()
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState(false)
