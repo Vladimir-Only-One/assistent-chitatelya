@@ -8,6 +8,7 @@ from .errors import problem_response
 
 LOGGER = logging.getLogger("reader.api")
 MAX_BODY_BYTES = 16_384
+CONNECTION_BODY_BYTES = 160 * 1024
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
@@ -53,13 +54,20 @@ class LocalRequests:
 
         receive_request = receive
         if method in MUTATING_METHODS:
+            limit = MAX_BODY_BYTES
+            if scope["path"] == "/api/books" and method == "POST":
+                limit = self.book_body_limit
+            elif (scope["path"] == "/api/book-connections" and method == "POST") or (
+                scope["path"].startswith("/api/book-connections/") and method == "PATCH"
+            ):
+                limit = CONNECTION_BODY_BYTES
             body = bytearray()
             while True:
                 message = await receive()
                 if message["type"] == "http.disconnect":
                     return
                 body.extend(message.get("body", b""))
-                if len(body) > (self.book_body_limit if scope["path"] == "/api/books" and method == "POST" else MAX_BODY_BYTES):
+                if len(body) > limit:
                     await reject("body_too_large")
                     return
                 if not message.get("more_body", False):

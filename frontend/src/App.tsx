@@ -9,8 +9,9 @@ import { Library, type LibrarySource } from './library/Library'
 import { Reflections } from './discussion/Discussion'
 import { KnowledgeMap } from './knowledge/KnowledgeMap'
 import type { KnowledgeSource } from './knowledge/types'
+import { BookConnections } from './bookConnections/BookConnections'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge'
+type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections'
 
 export function App() {
   const [tab, setTab] = useState<Tab>('chat')
@@ -70,6 +71,7 @@ export function App() {
           <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
           <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
           <button aria-pressed={tab === 'knowledge'} onClick={() => setTab('knowledge')}>Карта знаний</button>
+          <button aria-pressed={tab === 'connections'} onClick={() => setTab('connections')}>Связи книг</button>
           <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
           <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
         </nav>
@@ -79,6 +81,9 @@ export function App() {
         {tab === 'library' && <Library source={source} />}
         {tab === 'reflections' && <Reflections initialId={reflectionId} openSource={(book, essay) => { setSource({ book, essay }); setTab('library') }} />}
         {tab === 'knowledge' && <KnowledgeMap openSource={openKnowledgeSource} />}
+        {tab === 'connections' && <BookConnections openSource={(book, section, offset) => {
+          setSource({ book, section, offset }); setTab('library')
+        }} />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
       </main>

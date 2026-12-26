@@ -127,6 +127,7 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset }
   const [part, setPart] = useState<SectionText>()
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
+  const [connectionImpact, setConnectionImpact] = useState<{ id: string; topic: string; status: string }[]>([])
   const [busy, setBusy] = useState(false)
   const sourceRef = useRef<HTMLElement>(null)
 
@@ -180,9 +181,13 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset }
       <button disabled={busy || !['ready', 'failed'].includes(book.status)} onClick={() => void action(async () => {
         changed(await api<BookDetail>(`/books/${book.id}/reprocess`, { method: 'POST' })); setPart(undefined)
       })}>Повторить обработку</button>
-      <button disabled={busy} onClick={() => setConfirm(true)}>Удалить книгу</button>
+      <button disabled={busy} onClick={() => void action(async () => {
+        setConnectionImpact(await api(`/book-connections/books/${book.id}/impact`)); setConfirm(true)
+      })}>Удалить книгу</button>
     </div>
     {confirm && <div><p>Удалить оригинал, извлечённый текст, анализ, связанные эссе, обсуждения и размышления?</p>
+      {!!connectionImpact.length && <><p>Фрагменты этой книги будут удалены из сравнений. Их подтверждение будет снято.</p>
+        <ul>{connectionImpact.map(c => <li key={c.id}>{c.topic}</li>)}</ul></>}
       <button disabled={busy} onClick={() => void action(async () => {
         await api<void>(`/books/${book.id}`, { method: 'DELETE' }); changed()
       })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>

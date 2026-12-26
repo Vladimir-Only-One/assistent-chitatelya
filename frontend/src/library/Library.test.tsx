@@ -26,6 +26,7 @@ it('показывает структуру, читает текст частя�
     if (path.startsWith('/api/books?')) return response(present ? [book] : [])
     if (path.endsWith('/work')) return response([])
     if (path.endsWith('/readings')) return response([])
+    if (path.endsWith('/impact')) return response([{ id: 'comparison', topic: 'Сравнение выбора', status: 'confirmed' }])
     if (path.includes('/sections/')) {
       const offset = path.includes('offset=12000') ? 12000 : 0
       return response({ ...book.sections[0], offset, content: offset ? 'Конец' : 'а'.repeat(12000) })
@@ -39,6 +40,7 @@ it('показывает структуру, читает текст частя�
   fireEvent.click(screen.getByRole('button', { name: 'Далее' }))
   await screen.findByText('Конец')
   fireEvent.click(screen.getByRole('button', { name: 'Удалить книгу' }))
+  await screen.findByText('Сравнение выбора')
   expect(calls.some(path => path.includes('DELETE'))).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Подтвердить удаление' }))
   await screen.findByText('Книга удалена.')

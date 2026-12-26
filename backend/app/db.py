@@ -8,7 +8,7 @@ from .config import Settings
 from .errors import Problem
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class Database:

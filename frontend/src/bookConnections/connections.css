@@ -1,0 +1,11 @@
+.connections-layout { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 2fr); gap: 1.5rem; align-items: start; }
+.connections-card { border: 1px solid #8794a766; border-radius: .6rem; padding: 1rem; overflow-wrap: anywhere; }
+.connections aside, .connections-form { display: grid; gap: .75rem; }
+.connections aside ul, .connections-form fieldset ul { list-style: none; padding: 0; display: grid; gap: .6rem; }
+.connections aside button small { display: block; }
+.connections-form label:has(input:not([type=checkbox])), .connections-form label:has(textarea) { display: grid; gap: .3rem; }
+.connections-form fieldset { min-width: 0; }
+.connections-form textarea { min-height: 5rem; }
+.connections blockquote { white-space: pre-wrap; border-left: 3px solid #8794a7; padding-left: .8rem; margin: .6rem 0; }
+.connections-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-top: 1rem; }
+@media (max-width: 760px) { .connections-layout { grid-template-columns: 1fr; } }
