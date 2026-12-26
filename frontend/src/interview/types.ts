@@ -7,12 +7,20 @@ export const modeLabels = {
   private: 'Приватная беседа',
 }
 export type Mode = keyof typeof modeLabels
+export const scenarioLabels = {
+  general: 'Обычная беседа',
+  inquiry: 'Исследование вопроса',
+  argument: 'Разбор аргумента',
+  debate: 'Подготовка к дискуссии',
+}
+export type Scenario = keyof typeof scenarioLabels
 
 interface Topic { label: string; sensitive: boolean }
 
 export interface Session {
   id: string
   mode: Mode
+  scenario?: Scenario
   goal: string | null
   opening: string
   use_portrait: boolean
@@ -28,6 +36,8 @@ export interface ConversationView {
   session: Session
   messages: ChatMessage[]
   operations: (Operation & { request_key: string })[]
+  scenario_events?: { id: string; scenario: Scenario; goal: string | null; created_at: string }[]
+  reflections?: { id: string; kind: 'question' | 'reflection'; content: string; created_at: string }[]
 }
 
 export interface InterviewSettings {

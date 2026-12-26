@@ -1,4 +1,5 @@
 import hashlib
+import json
 from time import monotonic
 from uuid import UUID, uuid4
 
@@ -13,7 +14,7 @@ from .interview_model import FixtureInterview, OpenAIInterview, Result, Usage, g
 from .portrait_contracts import EditPortrait, NewPortrait
 
 
-SESSION_FIELDS = """id, mode, use_portrait, goal, opening, status, state, version, created_at, updated_at,
+SESSION_FIELDS = """id, mode, scenario, use_portrait, goal, opening, status, state, version, created_at, updated_at,
     EXISTS (SELECT 1 FROM discussion_links l WHERE (l.owner_id,l.session_id)=(interview_sessions.owner_id,interview_sessions.id)) AS is_discussion"""
 OP_FIELDS = """id, request_key, message_id, retry_of, status, error_code, correlation_id, model,
               input_tokens, output_tokens, total_tokens, duration_ms, created_at"""
@@ -43,7 +44,14 @@ def view(conn, owner: UUID, row):
     session_id = row["id"]
     operations = conn.execute(f"SELECT {OP_FIELDS} FROM llm_operations WHERE owner_id = %s AND dialog_id = %s ORDER BY created_at, id",
                               (owner, session_id)).fetchall()
-    return {"session": public_session(row), "messages": messages(conn, owner, session_id), "operations": operations}
+    events, reflections = [], []
+    if row["mode"] == "free":
+        events = conn.execute("""SELECT id,scenario,goal,created_at FROM interview_scenario_events
+                                 WHERE owner_id=%s AND session_id=%s ORDER BY created_at,id""", (owner, session_id)).fetchall()
+        reflections = conn.execute("""SELECT id,kind,content,created_at FROM interview_reflections
+                                      WHERE owner_id=%s AND session_id=%s ORDER BY created_at,id""", (owner, session_id)).fetchall()
+    return {"session": public_session(row), "messages": messages(conn, owner, session_id), "operations": operations,
+            "scenario_events": events, "reflections": reflections}
 
 
 def list_sessions(db, owner):
@@ -60,6 +68,14 @@ def create(db, owner, fields):
 
 
 def create_locked(conn, owner, fields):
+    fingerprint = creation_hash(fields)
+    if fields.request_key:
+        old = conn.execute("""SELECT id,creation_hash FROM interview_sessions
+                              WHERE owner_id=%s AND creation_key=%s""", (owner, fields.request_key)).fetchone()
+        if old:
+            if old["creation_hash"] != fingerprint:
+                raise Problem("request_key_conflict")
+            return view(conn, owner, session_row(conn, owner, old["id"]))
     consume_request(conn, owner, "dialogs", 12)
     session_id = uuid4()
     use_portrait = fields.use_portrait if fields.use_portrait is not None else fields.mode == "interview"
@@ -68,10 +84,20 @@ def create_locked(conn, owner, fields):
     conn.execute("INSERT INTO dialogs (id, owner_id, title, purpose) VALUES (%s,%s,%s,'interview')",
                  (session_id, owner, "Интервью" if fields.mode == "interview" else "Свободная беседа"))
     conn.execute(
-        """INSERT INTO interview_sessions (id, owner_id, mode, use_portrait, goal, opening)
-           VALUES (%s,%s,%s,%s,%s,%s)""", (session_id, owner, fields.mode, use_portrait, values["goal"], opening(values, pool)),
+        """INSERT INTO interview_sessions (id, owner_id, mode, scenario, use_portrait, goal, opening,creation_key,creation_hash)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (session_id, owner, fields.mode, fields.scenario, use_portrait,
+              values["goal"], opening(values, pool), fields.request_key, fingerprint if fields.request_key else None),
     )
+    if fields.mode == "free":
+        conn.execute("""INSERT INTO interview_scenario_events (owner_id,session_id,request_key,scenario,goal)
+                        VALUES (%s,%s,%s,%s,%s)""", (owner, session_id, uuid4(), fields.scenario, values["goal"]))
     return view(conn, owner, session_row(conn, owner, session_id))
+
+
+def creation_hash(fields):
+    use_portrait = fields.use_portrait if fields.use_portrait is not None else fields.mode == "interview"
+    data = [fields.mode, fields.scenario, fields.goal or None, use_portrait]
+    return hashlib.sha256(json.dumps(data, ensure_ascii=False).encode()).hexdigest()
 
 def read(db, owner, session_id):
     with db.connect() as conn:
@@ -99,6 +125,77 @@ def set_status_locked(conn, owner, session_id, row, status):
         conn.execute("""UPDATE llm_operations SET status='failed', error_code=%s, finished_at=clock_timestamp()
                       WHERE owner_id=%s AND dialog_id=%s AND status='pending'""", (code, owner, session_id))
     return view(conn, owner, session_row(conn, owner, session_id))
+
+
+def free_status(db, owner, session_id, status):
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        row = session_row(conn, owner, session_id)
+        if row["mode"] != "free" or row["is_discussion"]:
+            raise Problem("not_found")
+        if status == "active" and row["status"] not in ("completed", "active"):
+            raise Problem("conflict")
+        return set_status_locked(conn, owner, session_id, row, status)
+
+
+def change_scenario(db, owner, session_id, fields):
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        row = session_row(conn, owner, session_id)
+        if row["mode"] != "free":
+            raise Problem("not_found")
+        old = conn.execute("""SELECT scenario,goal FROM interview_scenario_events
+                              WHERE owner_id=%s AND session_id=%s AND request_key=%s""",
+                           (owner, session_id, fields.request_key)).fetchone()
+        if old:
+            if (old["scenario"], old["goal"]) != (fields.scenario, fields.goal or None):
+                raise Problem("request_key_conflict")
+            return view(conn, owner, row)
+        if row["status"] == "completed":
+            raise Problem("interview_completed")
+        if row["version"] != fields.version:
+            raise Problem("interview_version_conflict", current_version=row["version"])
+        conn.execute("""INSERT INTO interview_scenario_events (owner_id,session_id,request_key,scenario,goal)
+                        VALUES (%s,%s,%s,%s,%s)""", (owner, session_id, fields.request_key, fields.scenario, fields.goal or None))
+        state = dict(row["state"])
+        state.pop("scenario_turn", None)
+        conn.execute("""UPDATE interview_sessions SET scenario=%s,goal=%s,state=%s,version=version+1,
+                        updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s""",
+                     (fields.scenario, fields.goal or None, Jsonb(state), owner, session_id))
+        conn.execute("""UPDATE llm_operations SET status='failed',error_code='interview_scenario_changed',
+                        finished_at=clock_timestamp() WHERE owner_id=%s AND dialog_id=%s AND status='pending'""",
+                     (owner, session_id))
+        return view(conn, owner, session_row(conn, owner, session_id))
+
+
+def save_reflection(db, owner, session_id, fields):
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        row = session_row(conn, owner, session_id)
+        if row["mode"] != "free":
+            raise Problem("not_found")
+        old = conn.execute("""SELECT kind,content FROM interview_reflections
+                              WHERE owner_id=%s AND session_id=%s AND request_key=%s""",
+                           (owner, session_id, fields.request_key)).fetchone()
+        if old and (old["kind"], old["content"]) != (fields.kind, fields.content):
+            raise Problem("request_key_conflict")
+        if not old:
+            conn.execute("""INSERT INTO interview_reflections (owner_id,session_id,request_key,kind,content)
+                            VALUES (%s,%s,%s,%s,%s)""", (owner, session_id, fields.request_key, fields.kind, fields.content))
+        return view(conn, owner, row)
+
+
+def remove_reflection(db, owner, session_id, reflection_id):
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        row = session_row(conn, owner, session_id)
+        if row["mode"] != "free":
+            raise Problem("not_found")
+        deleted = conn.execute("DELETE FROM interview_reflections WHERE owner_id=%s AND session_id=%s AND id=%s",
+                               (owner, session_id, reflection_id))
+        if not deleted.rowcount:
+            raise Problem("not_found")
+        return view(conn, owner, row)
 
 
 def topic_decision(db, owner, session_id, fields):
@@ -249,7 +346,7 @@ def send(db, provider, owner, session_id, fields, correlation):
         started = monotonic()
         result, failure = None, None
         try:
-            selected_provider = FixtureInterview() if context.get("discussion") and isinstance(provider, OpenAIInterview) else provider
+            selected_provider = FixtureInterview() if (context.get("discussion") or row["mode"] == "free") and isinstance(provider, OpenAIInterview) else provider
             result = generate(selected_provider, usage, row, stream, context)
         except Problem as error:
             failure = error.code

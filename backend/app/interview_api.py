@@ -8,7 +8,7 @@ from .contracts import SendMessage
 from .db import Database
 from .dependencies import get_database, owner_id
 from .errors import Problem
-from .interview_contracts import CandidateReview, NewSession, TopicDecision
+from .interview_contracts import CandidateReview, ConversationReflection, NewSession, ScenarioChange, TopicDecision
 from .interview_erase import delete_session
 
 router = APIRouter(prefix="/api/interviews")
@@ -65,6 +65,34 @@ def pause(session_id: UUID, owner: Owner, db: Db):
 @router.post("/{session_id}/resume")
 def resume(session_id: UUID, owner: Owner, db: Db):
     return interviews.change_status(db, owner, session_id, "active")
+
+
+@router.post("/{session_id}/complete")
+def complete(session_id: UUID, owner: Owner, db: Db):
+    return interviews.free_status(db, owner, session_id, "completed")
+
+
+@router.post("/{session_id}/reopen")
+def reopen(session_id: UUID, owner: Owner, db: Db):
+    return interviews.free_status(db, owner, session_id, "active")
+
+
+@router.post("/{session_id}/scenario")
+def change_scenario(session_id: UUID, fields: ScenarioChange, request: Request, owner: Owner, db: Db,
+                    private_session: bool = False):
+    if private_session:
+        return request.app.state.private_interviews.change_scenario(owner, session_id, fields)
+    return interviews.change_scenario(db, owner, session_id, fields)
+
+
+@router.post("/{session_id}/reflections")
+def save_reflection(session_id: UUID, fields: ConversationReflection, owner: Owner, db: Db):
+    return interviews.save_reflection(db, owner, session_id, fields)
+
+
+@router.delete("/{session_id}/reflections/{reflection_id}")
+def remove_reflection(session_id: UUID, reflection_id: UUID, owner: Owner, db: Db):
+    return interviews.remove_reflection(db, owner, session_id, reflection_id)
 
 
 @router.post("/{session_id}/topic")

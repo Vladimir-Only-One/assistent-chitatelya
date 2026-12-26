@@ -8,11 +8,14 @@ from .contracts import RequestBody
 from .portrait_contracts import Content, ContextText, Kind, Origin, Version
 
 Mode = Literal["interview", "free", "private"]
+Scenario = Literal["general", "inquiry", "argument", "debate"]
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300, pattern=r"^[^\x00]*$")]
 
 
 class NewSession(RequestBody):
     mode: Mode
+    request_key: UUID | None = None
+    scenario: Scenario = "general"
     use_portrait: bool | None = None
     goal: ShortText | None = None
     acknowledged: bool
@@ -21,7 +24,30 @@ class NewSession(RequestBody):
     def private(self):
         if self.mode == "private" and self.use_portrait:
             raise ValueError("Private mode cannot use a portrait")
+        if self.mode == "interview" and self.scenario != "general":
+            raise ValueError("Scenarios are available in free conversations")
+        if self.scenario != "general" and not self.goal:
+            raise ValueError("A specialized scenario needs a topic or goal")
         return self
+
+
+class ScenarioChange(RequestBody):
+    request_key: UUID
+    version: Version
+    scenario: Scenario
+    goal: ShortText | None = None
+
+    @model_validator(mode="after")
+    def require_goal(self):
+        if self.scenario != "general" and not self.goal:
+            raise ValueError("A specialized scenario needs a topic or goal")
+        return self
+
+
+class ConversationReflection(RequestBody):
+    request_key: UUID
+    kind: Literal["question", "reflection"]
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200, pattern=r"^[^\x00]*$")]
 
 
 class TopicDecision(RequestBody):

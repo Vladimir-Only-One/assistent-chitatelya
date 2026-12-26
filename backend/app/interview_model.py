@@ -46,7 +46,24 @@ class FixtureInterview:
                           explanation="Связь с темами, которые вы отметили." if chosen else "Уточнить направление разговора.")
         elif role == "companion":
             plan = data.get("plan")
-            if data.get("mode") == "discussion":
+            scenario = data.get("scenario", "general")
+            if scenario != "general":
+                questions = {
+                    "inquiry": ["Как вы формулируете главный вопрос?", "Какие предпосылки стоит проверить?",
+                                "Какой пример помог бы проверить ответ?"],
+                    "argument": ["Как вы сформулируете тезис?", "Какие основания поддерживают тезис?",
+                                 "Какое возражение стоит рассмотреть?"],
+                    "debate": ["Какие позиции вы хотите рассмотреть?", "В каких условиях каждая позиция убедительна?",
+                               "Где проходят границы применимости этих позиций?"],
+                }
+                turn = data.get("scenario_turn", 0)
+                latest = data["messages"][-1]["content"].casefold()
+                lead = ("Вы обозначили возражение." if "не соглас" in latest else
+                        "Вы указали причину." if "потому" in latest or "основан" in latest else
+                        "Учитываю вашу формулировку.")
+                result = (dict(text=lead, question=questions[scenario][turn])
+                          if turn < 3 else dict(text="Основные шаги пройдены. Можно сменить тему или завершить беседу.", question=None))
+            elif data.get("mode") == "discussion":
                 turn = sum(m["role"] == "user" for m in data["messages"])
                 result = (dict(text="Вашу мысль можно сопоставить с исходным фрагментом.",
                                question="Как вы сформулировали бы эту мысль иначе?") if turn == 1 else
@@ -141,6 +158,16 @@ def signature(plan):
     return (set(plan["topic_ids"]), plan["label"].casefold() if not plan["topic_ids"] else "", plan["sensitive"])
 
 
+def analyze(provider, usage, user_rows, messages, portrait):
+    analysis = usage.read(provider, "analyst", {"user_messages": user_rows, "messages": messages, "targets": portrait})
+    evidence = {UUID(message["id"]) for message in user_rows}
+    targets = {UUID(row["id"]): row["version"] for row in portrait}
+    if any(not set(item.evidence_ids) <= evidence or (item.target_id is not None and targets.get(item.target_id) != item.target_version)
+           for item in analysis.candidates):
+        raise Problem("interview_response_invalid")
+    return analysis.candidates
+
+
 def generate(provider: InterviewModel, usage: Usage, session: dict, messages: list[dict], context: dict) -> Result:
     mode = session["mode"]
     state = dict(session.get("state", {}))
@@ -150,14 +177,16 @@ def generate(provider: InterviewModel, usage: Usage, session: dict, messages: li
         data = {"mode": "discussion", "messages": messages, "source_context": context["discussion"],
                 "portrait": context["portrait"], "plan": None, "sensitive_allowed": False}
         answer = usage.read(provider, "companion", data)
-        analysis = usage.read(provider, "analyst", {"user_messages": user_rows, "messages": messages,
-                                                    "targets": context["portrait"]})
-        evidence = {UUID(message["id"]) for message in user_rows}
-        targets = {UUID(row["id"]): row["version"] for row in context["portrait"]}
-        if any(not set(item.evidence_ids) <= evidence or (item.target_id is not None and targets.get(item.target_id) != item.target_version)
-               for item in analysis.candidates):
-            raise Problem("interview_response_invalid")
-        return Result("\n\n".join(part for part in (answer.text, answer.question) if part), state, analysis.candidates)
+        candidates = analyze(provider, usage, user_rows, messages, context["portrait"])
+        return Result("\n\n".join(part for part in (answer.text, answer.question) if part), state, candidates)
+    if session.get("scenario", "general") != "general" and mode in ("free", "private"):
+        turn = state.get("scenario_turn", 0)
+        answer = usage.read(provider, "companion", {"mode": mode, "scenario": session["scenario"], "scenario_turn": turn,
+                            "goal": session["goal"], "messages": messages, "portrait": context["portrait"],
+                            "plan": None, "sensitive_allowed": False})
+        candidates = analyze(provider, usage, user_rows, messages, context["portrait"]) if mode == "free" else []
+        state["scenario_turn"] = turn + 1
+        return Result("\n\n".join(part for part in (answer.text, answer.question) if part), state, candidates)
     if mode != "interview":
         answer = usage.read(provider, "companion", {"mode": mode, "messages": messages, "goal": session["goal"],
                             "portrait": context["portrait"], "plan": None, "sensitive_allowed": False})

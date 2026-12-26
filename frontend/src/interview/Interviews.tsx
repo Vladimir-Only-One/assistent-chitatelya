@@ -1,27 +1,36 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, dateTime, errorLabels, errorText } from '../api'
 import { Candidates } from './Candidates'
-import { modeLabels, sessionPath, type ConversationView, type InterviewSettings, type Mode, type Session } from './types'
+import { ConversationTools } from './ConversationTools'
+import { modeLabels, scenarioLabels, sessionPath, type ConversationView, type InterviewSettings, type Mode, type Scenario, type Session } from './types'
 import './interview.css'
 
 const descriptions: Record<Mode, string> = {
   interview: 'История сохраняется. Карту интересов учитываем в беседе, предложения в портрет отправляем на вашу проверку.',
-  free: 'История сохраняется. Вы ведёте беседу, предложения в портрет не создаются.',
+  free: 'История сохраняется. Вы выбираете сценарий и можете проверить предложения в портрет.',
   private: 'История живёт в памяти сервера до завершения, перезапуска или 30 минут бездействия. Карта интересов и портрет не используются.',
 }
 const privatePageNotice = 'reader-private-beseda-ended'
+const scenarioDescriptions: Record<Scenario, string> = {
+  general: 'Свободный разговор по вашей инициативе.',
+  inquiry: 'Уточнение вопроса, предпосылок и способов проверки.',
+  argument: 'Уточнение тезиса, оснований и возможных возражений.',
+  debate: 'Сравнение позиций и границ их применимости.',
+}
 
 export function Interviews() {
   const [mode, setMode] = useState<Mode>('interview')
   const [usePortrait, setUsePortrait] = useState(true)
   const [acknowledged, setAcknowledged] = useState(false)
   const [goal, setGoal] = useState('')
+  const [scenario, setScenario] = useState<Scenario>('general')
   const [rows, setRows] = useState<Session[]>([])
   const [settings, setSettings] = useState<InterviewSettings>()
   const [view, setView] = useState<ConversationView>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const creation = useRef<{ signature: string; key: string }>(undefined)
   const privateId = view?.session.mode === 'private' ? view.session.id : undefined
 
   useEffect(() => {
@@ -99,31 +108,50 @@ export function Interviews() {
       <aside>
         <form className="interview-form" onSubmit={event => {
           event.preventDefault()
-          void select(() => api('/interviews', { method: 'POST', body: { mode, goal, use_portrait: usePortrait, acknowledged } }))
+          const values = { mode, goal, use_portrait: usePortrait, acknowledged,
+            ...(mode !== 'interview' && scenario !== 'general' ? { scenario } : {}) }
+          const signature = JSON.stringify(values)
+          if (creation.current?.signature !== signature) creation.current = { signature, key: crypto.randomUUID() }
+          const key = creation.current.key
+          void select(async () => {
+            const result = await api<ConversationView>('/interviews', { method: 'POST', body: { ...values, request_key: key } })
+            creation.current = undefined
+            return result
+          })
         }}>
           <label htmlFor="interview-mode">Режим</label>
           <select id="interview-mode" value={mode} onChange={event => {
             const next = event.target.value as Mode
             setMode(next)
             setUsePortrait(next === 'interview')
+            setScenario('general')
             setAcknowledged(false)
           }}>
             {Object.entries(modeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
           <p>{descriptions[mode]}</p>
+          {mode !== 'interview' && <p>Свободные и приватные беседы используют локальный тестовый адаптер.</p>}
+          {mode !== 'interview' && <>
+            <label>Сценарий<select value={scenario} onChange={event => {
+              setScenario(event.target.value as Scenario); setAcknowledged(false)
+            }}>{Object.entries(scenarioLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+            <p>{scenarioDescriptions[scenario]}</p>
+          </>}
           {mode !== 'private' && <label><input type="checkbox" checked={usePortrait} onChange={event => {
             setUsePortrait(event.target.checked)
             setAcknowledged(false)
           }} /> Использовать подходящие элементы портрета</label>}
-          <label>Цель разговора (необязательно)<input value={goal} maxLength={300} onChange={event => setGoal(event.target.value)} /></label>
-          <p>При подключении OpenAI текст и разрешённый контекст передаются провайдеру. Удаление в приложении не удаляет возможные копии у провайдера. Для проверки используйте вымышленные данные.</p>
+          <label>Цель разговора{scenario === 'general' ? ' (необязательно)' : ''}<input value={goal} maxLength={300}
+            required={mode !== 'interview' && scenario !== 'general'} onChange={event => { setGoal(event.target.value); setAcknowledged(false) }} /></label>
+          {mode === 'interview' && <p>При подключении OpenAI текст и разрешённый контекст передаются провайдеру. Удаление в приложении не удаляет возможные копии у провайдера. Для проверки используйте вымышленные данные.</p>}
           <label><input type="checkbox" required checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} /> Я ознакомился с условиями режима</label>
           <button type="submit" disabled={busy || !settings || !acknowledged}>Начать беседу</button>
         </form>
         <h3>Сохранённые беседы</h3>
         {rows.length ? <ul className="interview-sessions">{rows.map(row => <li key={row.id}>
           <button type="button" disabled={busy || view?.session.id === row.id} onClick={() => void select(() => api(sessionPath(row)))}>
-            {row.goal || modeLabels[row.mode]} · {dateTime.format(new Date(row.updated_at))}
+            {row.mode === 'free' ? scenarioLabels[row.scenario ?? 'general'] : modeLabels[row.mode]}
+            {row.goal ? ` · ${row.goal}` : ''} · {dateTime.format(new Date(row.updated_at))}
           </button>
         </li>)}</ul> : <p>Сохранённых бесед пока нет.</p>}
       </aside>
@@ -229,7 +257,7 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
     setError('')
     if (suffix === '/pause' || suffix === '/complete') cancelled.current = true
     try {
-      const path = suffix === '/complete' || suffix === '/reopen'
+      const path = isDiscussion && (suffix === '/complete' || suffix === '/reopen')
         ? `/discussion/sessions/${session.id}${suffix}` : sessionPath(session, suffix)
       show(await api<ConversationView>(path, {
         method: 'POST', ...(action ? { body: { decision: action, version: session.version } } : {}),
@@ -246,7 +274,7 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
   return <section className="interview-thread">
     <h3>{isDiscussion ? 'Обсуждение эссе' : modeLabels[session.mode]}</h3>
     <p>{session.use_portrait ? 'Используется подходящий контекст из портрета.' : 'Контекст из портрета отключён.'} {session.status === 'paused' && 'Беседа на паузе.'}</p>
-    {session.status === 'completed' && <p role="status">Обсуждение завершено. История сохранена.</p>}
+    {session.status === 'completed' && <p role="status">{isDiscussion ? 'Обсуждение завершено. История сохранена.' : 'Беседа завершена. История сохранена.'}</p>}
     {session.goal && <p>Цель · {session.goal}</p>}
     <ol className="interview-messages" aria-label="Реплики беседы">
       <li><strong>Собеседник</strong><p>{session.opening}</p></li>
@@ -275,6 +303,10 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
           onClick={() => void change('/complete')}>Завершить обсуждение</button>}
         {isDiscussion && session.status === 'completed' && <button type="button" disabled={mutating}
           onClick={() => void change('/reopen')}>Открыть обсуждение</button>}
+        {session.mode === 'free' && <button type="button" disabled={mutating}
+          onClick={() => void change(session.status === 'completed' ? '/reopen' : '/complete')}>
+          {session.status === 'completed' ? 'Открыть беседу' : 'Завершить беседу'}
+        </button>}
         <button type="button" disabled={mutating} onClick={() => setConfirming(true)}>{session.mode === 'private' ? 'Завершить приватную беседу' : 'Удалить беседу'}</button>
       </div>
     </form>
@@ -297,5 +329,9 @@ export function Conversation({ view, settings, show, remove, onGone, discussion 
       </div>
     </div>}
     {session.mode === 'interview' && <Candidates sessionId={session.id} revision={session.version} />}
+    {(session.mode === 'free' || session.mode === 'private') &&
+      <ConversationTools view={view} show={show} locked={sending || pending || mutating} />}
+    {session.mode === 'free' && ((session.scenario ?? 'general') !== 'general' || view.scenario_events?.some(e => e.scenario !== 'general')) &&
+      <Candidates sessionId={session.id} revision={session.version} />}
   </section>
 }

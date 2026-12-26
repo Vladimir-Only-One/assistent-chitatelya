@@ -25,6 +25,59 @@ function connect(handler: (path: string, method: string, body: Record<string, un
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('показывает сценарий до запуска и передаёт цель свободной беседы', async () => {
+  const fetch = connect((path, method, body) => {
+    if (path.endsWith('/settings')) return response(settings)
+    if (method === 'POST') return response({ session: { ...session, mode: 'free', scenario: body?.scenario },
+      messages: [], operations: [], scenario_events: [], reflections: [] }, 201)
+    return response([])
+  })
+  render(<Interviews />)
+  await screen.findByText(/Локальный тестовый собеседник/)
+  fireEvent.change(screen.getByLabelText('Режим'), { target: { value: 'free' } })
+  fireEvent.change(screen.getByLabelText('Сценарий'), { target: { value: 'argument' } })
+  expect(screen.getByText('Уточнение тезиса, оснований и возможных возражений.')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('Цель разговора'), { target: { value: 'Выбор решения' } })
+  fireEvent.click(screen.getByLabelText('Я ознакомился с условиями режима'))
+  fireEvent.click(screen.getByRole('button', { name: 'Начать беседу' }))
+  await screen.findByRole('button', { name: 'Завершить беседу' })
+  const call = fetch.mock.calls.find(([path, init]) => path === '/api/interviews' && init?.method === 'POST')!
+  expect(JSON.parse(String(call[1]?.body))).toMatchObject({ mode: 'free', scenario: 'argument', goal: 'Выбор решения', use_portrait: false })
+})
+
+it('меняет тему с сохранением истории, сохраняет запись и завершает свободную беседу', async () => {
+  const initial: ConversationView = { session: { ...session, mode: 'free', scenario: 'inquiry', goal: 'Вопрос' },
+    messages: [], operations: [], scenario_events: [], reflections: [] }
+  const fetch = connect((path, method, body) => {
+    if (path.endsWith('/scenario')) return response({ ...initial, session: { ...initial.session, scenario: body?.scenario, goal: body?.goal } })
+    if (path.endsWith('/reflections')) return response({ ...initial, session: { ...initial.session, scenario: 'debate', goal: 'Новая тема' },
+      reflections: [{ id: 'r', kind: 'question', content: 'Почему?', created_at: session.updated_at }] })
+    if (path.endsWith('/complete')) return response({ ...initial, session: { ...initial.session, status: 'completed' } })
+    if (path.endsWith('/reopen')) return response(initial)
+    return response([])
+  })
+  function Harness() {
+    const [view, setView] = useState(initial)
+    return <Conversation view={view} settings={{ ...settings, provider: 'fixture' }} show={setView}
+      remove={async () => {}} onGone={() => {}} />
+  }
+  render(<Harness />)
+  fireEvent.click(screen.getByRole('button', { name: 'Сменить тему или сценарий' }))
+  fireEvent.change(screen.getByLabelText('Новый сценарий'), { target: { value: 'debate' } })
+  fireEvent.change(screen.getByLabelText('Новая тема или цель'), { target: { value: 'Новая тема' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Применить тему' }))
+  await screen.findByText('Тема сохранена.')
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить вопрос или размышление' }))
+  fireEvent.change(screen.getByLabelText('Текст записи'), { target: { value: 'Почему?' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+  await screen.findByText('Почему?')
+  fireEvent.click(screen.getByRole('button', { name: 'Завершить беседу' }))
+  await screen.findByText('Беседа завершена. История сохранена.')
+  fireEvent.click(screen.getByRole('button', { name: 'Открыть беседу' }))
+  await screen.findByLabelText('Ваша реплика')
+  expect(fetch.mock.calls.some(([path]) => path.endsWith('/scenario'))).toBe(true)
+})
+
 it('завершает обсуждение отдельно от паузы и открывает сохранённую историю', async () => {
   const initial: ConversationView = {
     session: { ...session, is_discussion: true },
@@ -74,13 +127,13 @@ it('требует подтвердить режим, выключает пор�
   expect((screen.getByLabelText('Использовать подходящие элементы портрета') as HTMLInputElement).checked).toBe(false)
   fireEvent.change(mode, { target: { value: 'private' } })
   expect(screen.queryByLabelText('Использовать подходящие элементы портрета')).toBeNull()
-  expect(screen.getByText(/Удаление в приложении/)).toBeTruthy()
+  expect(screen.getByText(/используют локальный тестовый адаптер/)).toBeTruthy()
   fireEvent.click(screen.getByLabelText('Я ознакомился с условиями режима'))
   fireEvent.click(begin)
   fireEvent.click(await screen.findByRole('button', { name: 'Завершить приватную беседу' }))
   fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
   expect(await screen.findByText('Приватная беседа завершена.')).toBeTruthy()
-  expect(submitted).toEqual([{ mode: 'private', goal: '', use_portrait: false, acknowledged: true }])
+  expect(submitted).toEqual([{ mode: 'private', goal: '', use_portrait: false, acknowledged: true, request_key: expect.any(String) }])
   expect(fetch.mock.calls.some(([path, args]) => path.endsWith('?private_session=true') && args?.method === 'DELETE')).toBe(true)
 })
 
