@@ -33,6 +33,7 @@ from .interview_model import FixtureInterview, InterviewModel, OpenAIInterview
 from .interview_private import PrivateSessions
 from .llm import LLM, OpenAIResponses
 from .portrait_api import router as portrait_router
+from .portrait_retrospective_api import router as portrait_retrospective_router
 from .security import LocalRequests
 
 
@@ -102,6 +103,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
     app.include_router(interests_router)
     app.include_router(portrait_router)
+    app.include_router(portrait_retrospective_router)
     app.include_router(interview_router)
     app.include_router(books_router)
     app.include_router(work_router)

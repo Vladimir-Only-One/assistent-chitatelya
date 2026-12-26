@@ -4,6 +4,7 @@ import { api, errorText } from '../api'
 import type { Topic } from '../interests/types'
 import { PortraitDetail } from './PortraitDetail'
 import { PortraitForm } from './PortraitForm'
+import { PortraitRetrospective } from './PortraitRetrospective'
 import { actualityLabels, confirmationLabels, type Item, kindLabels, originLabels, shortText, type Summary } from './types'
 import './portrait.css'
 
@@ -23,6 +24,7 @@ export function Portrait({ initial }: { initial?: string } = {}) {
   const [notice, setNotice] = useState('')
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState('')
+  const [retrospective, setRetrospective] = useState(false)
   const listRequest = useRef(0)
   const detailRequest = useRef(0)
 
@@ -101,9 +103,15 @@ export function Portrait({ initial }: { initial?: string } = {}) {
     && (!status || row.confirmation === status) && (!actuality || row.actuality === actuality)
     && (!term || [row.content, row.arguments, row.conditions].some(text => text?.toLocaleLowerCase('ru').includes(term))))
 
+  if (retrospective) return <PortraitRetrospective topics={topics} onClose={() => {
+    setRetrospective(false); setDetail(undefined); void loadList()
+    if (selected) void loadDetail(selected)
+  }} />
+
   return <section className="workspace portrait-workspace" aria-label="Мой портрет">
     <aside className="dialog-list portrait-list">
       <div className="panel-heading"><h2>Элементы</h2><button className="button primary compact" onClick={() => { setMode('create'); setNotice('') }}>Новый элемент</button></div>
+      <button type="button" className="button" onClick={() => { setMode('view'); setRetrospective(true) }}>История портрета</button>
       <label>Поиск по тексту<input type="search" value={query} onChange={event => setQuery(event.target.value)} maxLength={120} /></label>
       <label>Тип элемента<select aria-label="Тип элемента" value={kind} onChange={event => setKind(event.target.value)}>
         <option value="">Все типы</option>

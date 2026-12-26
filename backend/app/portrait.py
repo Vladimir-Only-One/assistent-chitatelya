@@ -319,6 +319,25 @@ def redact_links(value, item_id: UUID):
     return value
 
 
+def erase_orphaned_source_history(conn, owner, source_ids):
+    if not source_ids:
+        return set()
+    retained = {str(row['id']) for row in conn.execute(
+        "SELECT id FROM portrait_sources WHERE owner_id=%s AND id=ANY(%s::uuid[])", (owner, list(source_ids)))}
+    orphaned = list(set(source_ids) - retained)
+    if not orphaned:
+        return set()
+    # A formerly shared source may survive only in another item's old versions.
+    # Discard those versions, including their reasons and derived values.
+    removed = conn.execute("""DELETE FROM portrait_history h WHERE h.owner_id=%s AND (
+        EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(h.previous->'sources','[]'::jsonb)) s
+                WHERE s->>'id'=ANY(%s::text[])) OR
+        EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(h.current->'sources','[]'::jsonb)) s
+                WHERE s->>'id'=ANY(%s::text[]))) RETURNING item_id,version""",
+        (owner, orphaned, orphaned)).fetchall()
+    return {(row['item_id'], row['version']) for row in removed}
+
+
 def delete(db: Database, owner: UUID, item_id: UUID, version: int):
     with db.connect() as conn:
         lock_owner(conn, owner)
@@ -334,8 +353,14 @@ def delete_locked(conn, owner: UUID, item_id: UUID, version: int):
     erase_for_essays(conn, owner, [row["essay_id"] for row in essays])
     neighbors = {link["to_id"] if link["from_id"] == item_id else link["from_id"] for link in item["links"]}
     previous = {other: redact_links(snapshot(detail(conn, owner, other)), item_id) for other in neighbors}
+    source_ids = [row['id'] for row in conn.execute("""SELECT DISTINCT s->>'id' AS id FROM portrait_history h
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(h.previous->'sources','[]'::jsonb) ||
+            coalesce(h.current->'sources','[]'::jsonb)) s
+        WHERE h.owner_id=%s AND h.item_id=%s""", (owner, item_id)) if row['id']]
+    source_ids.extend(str(source['id']) for source in item['sources'])
     conn.execute("DELETE FROM portrait_items WHERE owner_id = %s AND id = %s", (owner, item_id))
     prune_sources(conn, owner)
+    removed_versions = erase_orphaned_source_history(conn, owner, list(set(source_ids)))
     refs = {"owner": owner, "from_ref": Jsonb([{"from_id": str(item_id)}]), "to_ref": Jsonb([{"to_id": str(item_id)}])}
     rows = conn.execute(
         """SELECT item_id, version, previous, current FROM portrait_history WHERE owner_id = %(owner)s AND (
@@ -354,6 +379,11 @@ def delete_locked(conn, owner: UUID, item_id: UUID, version: int):
         bump_version(conn, owner, other)
         current = detail(conn, owner, other)
         record(conn, owner, current, "related_deleted", previous[other])
+    for other in {item for item, _ in removed_versions} - neighbors:
+        current = get_item(conn, owner, other)
+        if (other, current['version']) in removed_versions:
+            bump_version(conn, owner, other)
+            record(conn, owner, detail(conn, owner, other), 'related_deleted')
 
 
 def export(conn, owner: UUID):
