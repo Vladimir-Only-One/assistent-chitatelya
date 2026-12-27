@@ -78,4 +78,4 @@
 - `start.ps1`, `scripts/local-runtime.ps1`
 - `README.md`, `docs/PROJECT_STATUS.md`, `docs/stages/02_INTERESTS_REPORT.md`
 
-Следующий этап «Портрет» начинается по отдельному ТЗ.
+Этап «Портрет» впоследствии принят, см. [отчёт 03](03_PERSONALITY_REPORT.md).
