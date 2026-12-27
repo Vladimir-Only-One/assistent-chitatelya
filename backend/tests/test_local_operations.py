@@ -253,6 +253,10 @@ def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path,
             sql.Identifier(clone), sql.Identifier(conninfo_to_dict(source)["dbname"])))
     try:
         with ops.connect_local(clone_dsn) as conn:
+            conn.execute("DROP TABLE real_reading_preview_items, real_reading_preview_sections, real_reading_previews")
+            conn.execute("DROP FUNCTION real_preview_delete_for_item(), real_preview_delete_for_section(), "
+                         "real_preview_redact_for_item(), real_preview_redact_for_book() CASCADE")
+            conn.execute("ALTER TABLE book_sections DROP CONSTRAINT book_sections_owner_id_book_id_id_key")
             conn.execute("DROP TABLE essay_quality_reviews")
             conn.execute("DROP TABLE reading_consent_runs, reading_consent_books")
             conn.execute("DROP FUNCTION reading_consent_delete_essay()")

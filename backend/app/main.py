@@ -38,7 +38,8 @@ from .intellectual_history_api import router as intellectual_history_router
 from .quality_comparison_api import router as quality_comparison_router
 from .essay_quality_api import router as essay_quality_router
 from .reading_privacy_api import router as reading_privacy_router
-from . import reading_privacy
+from .real_reading_privacy_api import router as real_reading_privacy_router
+from . import reading_privacy, real_reading_privacy
 from .security import LocalRequests
 
 
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI):
             try:
                 await asyncio.to_thread(voice.purge, app.state.db)
                 await asyncio.to_thread(reading_privacy.purge, app.state.db)
+                await asyncio.to_thread(real_reading_privacy.purge, app.state.db)
             except psycopg.Error:
                 pass
             await asyncio.sleep(30)
@@ -119,6 +121,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(work_router)
     app.include_router(reading_router)
     app.include_router(reading_privacy_router)
+    app.include_router(real_reading_privacy_router)
     app.include_router(discussion_router)
     app.include_router(knowledge_router)
     app.include_router(book_connections_router)

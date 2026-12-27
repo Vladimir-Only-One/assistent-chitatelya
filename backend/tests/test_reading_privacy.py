@@ -179,8 +179,8 @@ def test_migration_preserves_existing_data(test_settings):
         conn.execute("CREATE TABLE schema_migrations (version integer PRIMARY KEY)")
         for path in sorted(MIGRATIONS.glob("[0-9][0-9][0-9]_*.sql")):
             version = int(path.name.split("_", 1)[0])
-            if version == SCHEMA_VERSION:
-                continue
+            if version >= 19:
+                break
             conn.execute(path.read_text(encoding="utf-8"))
             conn.execute("INSERT INTO schema_migrations VALUES (%s)", (version,))
         marker = conn.execute("INSERT INTO users(username) VALUES ('fictional-migration-test') RETURNING id").fetchone()["id"]
