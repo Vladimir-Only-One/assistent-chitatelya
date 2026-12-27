@@ -17,12 +17,22 @@ from .config import Settings
 from .db import Database
 from .errors import Problem
 
-Operation = Literal["technical", "interview", "work_analysis", "embedding", "reading", "reading_pilot"]
+Operation = Literal["technical", "interview", "work_analysis", "embedding", "reading", "reading_pilot", "full_reading"]
 QUANTUM = Decimal("0.000000000001")
 MILLION = Decimal(1_000_000)
 PRICES = Path(__file__).with_name("ai_prices.json")
 automatic_recovery = ContextVar("automatic_recovery", default=False)
 _reading_pilot = ContextVar("reading_pilot", default=None)
+_full_reading = ContextVar("full_reading", default=None)
+
+
+@contextmanager
+def full_reading_scope(plan_digest, check, book_id=None, step=None):
+    token = _full_reading.set((plan_digest, check, book_id, step))
+    try:
+        yield
+    finally:
+        _full_reading.reset(token)
 
 
 @contextmanager
@@ -56,7 +66,7 @@ class Permission(StrictPolicy):
     operation: Operation
     model: str = Field(min_length=1, max_length=100)
     max_input_tokens: int = Field(ge=1, le=16000)
-    max_output_tokens: int = Field(ge=0, le=2048)
+    max_output_tokens: int = Field(ge=0, le=4096)
     max_cost_usd: Decimal = Field(gt=0, max_digits=18, decimal_places=12)
     payload_hashes: list[str] = Field(min_length=1, max_length=1000)
 
@@ -138,11 +148,16 @@ def authorize(settings, operation, model, payload, max_output):
         scope = _reading_pilot.get()
         if not scope or scope[0] != digest or not policy.pilot_id.startswith(("reading-12-2-", "reading-12-4-")):
             raise Problem("ai_policy")
+    scope = _full_reading.get() if operation == "full_reading" else None
+    if operation == "full_reading" and (not scope or not scope[2] or scope[3] is None
+                                        or not policy.pilot_id.startswith("full-reading-")):
+        raise Problem("ai_policy")
+    permission_digest = scope[0] if scope else digest
     # Text-only requests, no tools or files. UTF-8 bytes plus framing headroom
     # deliberately overestimates ordinary tokenization. Reject oversized input.
     input_bound = len(encoded) + 4096
     permission = next((p for p in policy.permissions if p.operation == operation and p.model == model
-                       and digest in p.payload_hashes), None)
+                       and permission_digest in p.payload_hashes), None)
     if (permission is None or input_bound > min(permission.max_input_tokens, price_cap)
             or max_output < 0 or max_output > permission.max_output_tokens
             or (kind == "embedding" and max_output != 0)):
@@ -176,19 +191,22 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
             FROM ai_usage WHERE pilot_id = %s AND status <> 'cancelled'""", (policy.pilot_id,)).fetchone()
         if totals["overrun"] or totals["n"] >= policy.max_requests or totals["spent"] + reserve > policy.budget_usd:
             raise Problem("ai_budget")
-        if pilot_once and totals["unresolved"]:
+        if (pilot_once or operation == "full_reading") and totals["unresolved"]:
             raise Problem("ai_usage_unknown")
         previous = conn.execute("""SELECT id, retry_authorized FROM ai_usage WHERE pilot_id = %s
             AND payload_hash = %s AND status <> 'cancelled' ORDER BY created_at DESC, id DESC LIMIT 1""",
             (policy.pilot_id, digest)).fetchone()
         if previous:
-            if pilot_once or not previous["retry_authorized"]:
+            if pilot_once or operation == "full_reading" or not previous["retry_authorized"]:
                 raise Problem("ai_retry")
             conn.execute("UPDATE ai_usage SET retry_authorized = false, updated_at = now() WHERE id = %s",
                          (previous["id"],))
+        scope = _full_reading.get() if operation == "full_reading" else None
         conn.execute("""INSERT INTO ai_usage (id, pilot_id, operation, model, policy_version, price_version,
-            payload_hash, status, reserved_usd, accounted_usd) VALUES (%s,%s,%s,%s,%s,%s,%s,'reserved',%s,%s)""",
-            (entry, policy.pilot_id, operation, model, policy.version, version, digest, reserve, reserve))
+            payload_hash, status, reserved_usd, accounted_usd,scope_digest,scope_book_id,scope_step)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,'reserved',%s,%s,%s,%s,%s)""",
+            (entry, policy.pilot_id, operation, model, policy.version, version, digest, reserve, reserve,
+             scope[0] if scope else None, scope[2] if scope else None, scope[3] if scope else None))
 
     # A changed or disabled policy must not authorize an already reserved call.
     try:
@@ -201,6 +219,8 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
                 raise Problem("ai_policy")
         if operation == "reading_pilot":
             _reading_pilot.get()[1]()
+        if operation == "full_reading":
+            _full_reading.get()[1]()
     except Problem:
         with db.connect() as conn:
             conn.execute("UPDATE ai_usage SET status='cancelled', accounted_usd=0, updated_at=now() WHERE id=%s", (entry,))
@@ -214,6 +234,7 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
                 or cached > incoming):
             raise Problem("ai_usage_unknown")
         actual = cost(incoming, outgoing, cached, rates)
+        estimated_usage = cost(incoming, outgoing, cached, rates | {"input_upper": rates["input"]})
         valid = incoming <= bound and outgoing <= max_output
         # An observed overrun blocks further calls even if its calculated cost is small.
         if not valid:
@@ -221,8 +242,8 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
         with db.connect() as conn:
             conn.execute("SELECT pg_advisory_xact_lock(11011101)")
             conn.execute("""UPDATE ai_usage SET status=%s, accounted_usd=%s, input_tokens=%s,
-                output_tokens=%s, cached_tokens=%s, updated_at=now() WHERE id=%s""",
-                ("succeeded" if valid else "unknown", actual, incoming, outgoing, cached, entry))
+                output_tokens=%s, cached_tokens=%s, estimated_usage_usd=%s, updated_at=now() WHERE id=%s""",
+                ("succeeded" if valid else "unknown", actual, incoming, outgoing, cached, estimated_usage, entry))
         if not valid:
             raise Problem("ai_usage_unknown")
         return result

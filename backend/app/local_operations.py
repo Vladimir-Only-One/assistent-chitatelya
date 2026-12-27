@@ -28,6 +28,11 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = 1
 API_PORT = 8000
 COUNTS = ("users", "books", "portrait_items", "reading_essays", "jobs", "ai_usage")
+COUNTS_24 = ("full_reading_plans", "full_reading_steps", "full_reading_discussion_turns")
+
+
+def count_tables(version):
+    return COUNTS + (COUNTS_24 if version >= 24 else ())
 RESTORE_NAME = re.compile(r"reader_restore_[a-z0-9_]{1,48}\Z")
 
 
@@ -142,7 +147,7 @@ def schema_and_counts(conn, expected_version=None):
     if versions != list(range(1, expected_version + 1)):
         raise OperationError("Unsupported database schema version.")
     counts = {}
-    for table in COUNTS:
+    for table in count_tables(expected_version):
         counts[table] = conn.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table))).fetchone()[0]
     return versions[-1], counts
 
@@ -253,7 +258,7 @@ def verify_backup(directory, binary):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if (manifest["format"] != FORMAT or type(manifest["schema_version"]) is not int
                 or not 18 <= manifest["schema_version"] <= SCHEMA_VERSION
-                or set(manifest["counts"]) != set(COUNTS)
+                  or set(manifest["counts"]) != set(count_tables(manifest["schema_version"]))
                 or not all(type(v) is int and v >= 0 for v in manifest["counts"].values())
                 or type(manifest["postgres_major"]) is not int
                 or datetime.fromisoformat(manifest["created_utc"]).utcoffset() != timezone.utc.utcoffset(None)):

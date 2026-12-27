@@ -86,6 +86,30 @@ def run(s, storage, **kwargs):
     return reconcile(s["source"], s["storage"], s["binary"], s["backup"], s["target"], storage, s["owner"], **kwargs)
 
 
+def test_full_reading_deletions_replayed(scenario, tmp_path):
+    from app import full_discussion as discussion, full_reading as full, jobs, reading
+    s = scenario
+    db, owner, book = s["db"], s["owner"], s["books"][2]
+    plan = full.prepare(db, owner, book, full.PlanRequest(goal="Fictional section"))
+    launched = full.launch(db, owner, plan["id"], full.Launch(
+        digest=plan["digest"], request_key=uuid4(), confirmed=True))
+    full.process(db, jobs.claim_job(db))
+    essay = launched["essay_id"]
+    turn = discussion.prepare(db, owner, book, discussion.Preview(
+        essay_id=essay, paragraph=0, question="Fictional objection"))
+    discussion.send(db, owner, book, turn["id"], discussion.Confirm(digest=turn["digest"], confirmed=True))
+    s["backup"] = tmp_path / "full-backup"
+    ops.create_backup(s["source"], s["storage"], s["binary"], s["backup"])
+    discussion.remove_thread(db, owner, book, turn["thread_id"])
+    reading.remove(db, owner, book, essay)
+    restored = restore(s, tmp_path)
+    plan_result = run(s, restored)
+    assert plan_result["present"]["full_plan"] == 1
+    assert plan_result["present"]["full_discussion"] == 1
+    run(s, restored, apply=True, confirm_target=s["target"])
+    assert all(n == 0 for n in run(s, restored)["present"].values())
+
+
 def test_replay_isolated_deletions_expiry_and_repeat(scenario, tmp_path):
     s = scenario
     with s["db"].connect() as conn:

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     openai_max_output_tokens: int = Field(default=512, ge=16, le=2048)
     ai_external_enabled: bool = False
     ai_policy_file: Path | None = None
+    full_reading_approval_file: Path | None = None
     chat_provider: Literal["fixture", "openai"] = "fixture"
     interview_provider: Literal["fixture", "openai"] = "fixture"
     book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"

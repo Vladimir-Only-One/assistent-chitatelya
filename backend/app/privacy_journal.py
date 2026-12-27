@@ -10,7 +10,8 @@ from uuid import uuid4
 from .local_operations import OperationError, checked_path, private_directory
 
 LOCK_ID = 13020001
-KINDS = {"book", "section", "portrait", "preview", "preview_revoke", "synthetic_preview", "synthetic_revoke"}
+KINDS = {"book", "section", "portrait", "preview", "preview_revoke", "synthetic_preview", "synthetic_revoke",
+         "full_plan", "full_discussion"}
 
 
 def canonical(value):

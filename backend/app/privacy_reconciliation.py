@@ -1,5 +1,6 @@
 """Review and replay deletion records only into a guarded isolated restore."""
 import json
+import time
 from uuid import UUID
 
 from psycopg import sql
@@ -15,6 +16,8 @@ from .privacy_journal import KINDS, events_since
 
 def ids(conn, table, owner, values):
     if not values:
+        return []
+    if not conn.execute("SELECT to_regclass(%s) AS name", (table,)).fetchone()["name"]:
         return []
     query = sql.SQL("SELECT id FROM {} WHERE owner_id=%s AND id=ANY(%s::uuid[])").format(sql.Identifier(table))
     return [r["id"] for r in conn.execute(query, (owner, list(values)))]
@@ -35,7 +38,8 @@ def make_plan(conn, owner, events):
             raise OperationError("Journal contains another owner or an invalid event. Review manually.") from None
     tables = {"book": "books", "section": "book_sections", "portrait": "portrait_items",
               "preview": "real_reading_previews", "preview_revoke": "real_reading_previews",
-              "synthetic_preview": "reading_privacy_previews", "synthetic_revoke": "reading_privacy_previews"}
+              "synthetic_preview": "reading_privacy_previews", "synthetic_revoke": "reading_privacy_previews",
+              "full_plan": "full_reading_plans", "full_discussion": "full_reading_discussion_turns"}
     existing = {k: ids(conn, table, owner, grouped[k]) for k, table in tables.items()}
     section_books = []
     if existing["section"]:
@@ -47,6 +51,8 @@ def make_plan(conn, owner, events):
         (e.book_id=ANY(%s::uuid[]) OR EXISTS (SELECT 1 FROM reading_context c
         WHERE (c.owner_id,c.essay_id)=(e.owner_id,e.id) AND c.item_id=ANY(%s::uuid[])))""", params)
     dependencies = {
+        "full_plans": len(existing["full_plan"]),
+        "full_discussion_turns": len(existing["full_discussion"]),
         "books_to_invalidate": len(affected_books),
         "reading_essays": dependent_essays,
         "work_runs": count(conn, "SELECT count(*) AS n FROM work_runs WHERE owner_id=%s AND book_id=ANY(%s::uuid[])",
@@ -61,7 +67,7 @@ def make_plan(conn, owner, events):
     }
     return existing, {"events": len(events), "present": {k: len(v) for k, v in existing.items()},
                       "dependencies": dependencies,
-                      "coverage": "books_sections_portrait_previews",
+                      "coverage": "books_sections_portrait_previews_full_reading",
                       "manual_review": "Other deletion categories and pre-journal history require separate review."}
 
 
@@ -75,6 +81,16 @@ def invalidate_book_derivatives(conn, owner, book):
 
 def apply_events(conn, owner, existing, storage):
     files = []
+    if existing["full_plan"]:
+        from .discussion import erase_for_essays
+        essays = conn.execute("""SELECT essay_id FROM full_reading_plans WHERE owner_id=%s
+            AND id=ANY(%s::uuid[]) AND essay_id IS NOT NULL""", (owner, existing["full_plan"])).fetchall()
+        erase_for_essays(conn, owner, [e["essay_id"] for e in essays])
+        conn.execute("DELETE FROM full_reading_plans WHERE owner_id=%s AND id=ANY(%s::uuid[])",
+                     (owner, existing["full_plan"]))
+    if existing["full_discussion"]:
+        conn.execute("DELETE FROM full_reading_discussion_turns WHERE owner_id=%s AND id=ANY(%s::uuid[])",
+                     (owner, existing["full_discussion"]))
     for book in existing["book"]:
         row = conn.execute("SELECT storage_key,sha256 FROM books WHERE owner_id=%s AND id=%s",
                            (owner, book)).fetchone()
@@ -171,8 +187,15 @@ def reconcile(source_dsn, source_storage, binary, backup, target_name, target_st
             plan["expiry"] = expiry_counts(target, owner)
             if not apply:
                 return {"status": "plan_only", **plan}
-            active = target.execute("""SELECT count(*) AS n FROM pg_stat_activity
-                WHERE datname=current_database() AND pid<>pg_backend_pid()""").fetchone()["n"]
+            # A just-closed restore connection can briefly remain in pg_stat_activity.
+            # Never terminate another connection; only allow a short time for it to disappear.
+            for attempt in range(10):
+                target.execute("SELECT pg_stat_clear_snapshot()")
+                active = target.execute("""SELECT count(*) AS n FROM pg_stat_activity
+                    WHERE datname=current_database() AND pid<>pg_backend_pid()""").fetchone()["n"]
+                if not active:
+                    break
+                time.sleep(0.1)
             if active:
                 raise OperationError("Stop all other connections to the isolated target before applying.")
             target.execute("UPDATE privacy_restore_guard SET state='isolated' WHERE singleton")

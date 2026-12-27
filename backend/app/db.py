@@ -8,7 +8,7 @@ from .config import Settings, privacy_journal_path
 from .errors import Problem
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 
 
 class JournalConnection(psycopg.Connection):

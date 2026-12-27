@@ -3,6 +3,7 @@ import { api, ApiError, errorText } from '../api'
 import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
 import { WorkPanel } from './WorkPanel'
 import { ReadingPanel } from './ReadingPanel'
+import { FullReadingPanel } from './FullReadingPanel'
 import { ReadingPrivacy } from './ReadingPrivacy'
 import { RealReadingPrivacy } from './RealReadingPrivacy'
 import './library.css'
@@ -135,6 +136,8 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
   const [connectionImpact, setConnectionImpact] = useState<{ id: string; topic: string; status: string }[]>([])
   const [busy, setBusy] = useState(false)
   const sourceRef = useRef<HTMLElement>(null)
+  const readingRef = useRef<HTMLElement>(null)
+  const [openedEssay, setOpenedEssay] = useState<string>()
 
   useEffect(() => {
     if (part) sourceRef.current?.scrollIntoView?.({ block: 'start' })
@@ -198,14 +201,17 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
       })}>Подтвердить удаление</button> <button onClick={() => setConfirm(false)}>Отмена</button>
     </div>}
     {book.status === 'ready' && <>
+      <FullReadingPanel bookId={book.id} openEssay={id => {
+        setOpenedEssay(id); readingRef.current?.scrollIntoView?.({ block: 'start' })
+      }} />
       <WorkPanel bookId={book.id} openSource={(id, offset) => {
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
       }} />
-      <ReadingPanel bookId={book.id} initialEssay={initialEssay} openPortrait={openPortrait} openSource={(id, offset) => {
+      <section ref={readingRef}><ReadingPanel key={openedEssay ?? initialEssay ?? 'default'} bookId={book.id} initialEssay={openedEssay ?? initialEssay} openPortrait={openPortrait} openSource={(id, offset) => {
         const target = book.sections.find(row => row.id === id)
         if (target) read(target, offset)
-      }} />
+      }} /></section>
       <h4>Структура</h4>
       <ol className="library-list">{book.sections.map(row => <li key={row.id}>
         <button aria-pressed={section?.id === row.id} onClick={() => read(row)}>

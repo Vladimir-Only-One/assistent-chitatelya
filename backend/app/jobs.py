@@ -136,6 +136,22 @@ def claim_job(db: Database):
                         updated_at=clock_timestamp() FROM jobs j WHERE (e.owner_id,e.job_id)=(j.owner_id,j.id)
                         AND j.type='essay' AND j.status='failed' AND j.error_code='job_interrupted'
                         AND e.status IN ('queued','running')""")
+        conn.execute("""UPDATE full_reading_steps s SET state=CASE WHEN p.execution='live' THEN 'unknown' ELSE 'pending' END,
+                        updated_at=clock_timestamp() FROM full_reading_plans p JOIN jobs j
+                        ON (j.owner_id,j.id)=(p.owner_id,p.job_id)
+                        WHERE (s.owner_id,s.plan_id)=(p.owner_id,p.id) AND s.state='sending'
+                        AND j.status='failed' AND j.error_code='job_interrupted'
+                        AND p.state IN ('confirmed','running')""")
+        conn.execute("""UPDATE full_reading_plans p SET state=CASE WHEN EXISTS (
+                          SELECT 1 FROM full_reading_steps s WHERE (s.owner_id,s.plan_id)=(p.owner_id,p.id)
+                          AND s.state='unknown') THEN 'unknown' ELSE 'paused' END
+                        FROM jobs j WHERE (j.owner_id,j.id)=(p.owner_id,p.job_id)
+                        AND j.status='failed' AND j.error_code='job_interrupted'
+                        AND p.state IN ('confirmed','running')""")
+        conn.execute("""UPDATE work_runs r SET status='failed',error_code='job_interrupted',
+                        updated_at=clock_timestamp() FROM full_reading_plans p
+                        WHERE (r.owner_id,r.id)=(p.owner_id,p.run_id)
+                        AND p.state IN ('paused','unknown') AND r.status='running'""")
         return conn.execute(
             """WITH candidate AS (
                    SELECT id, owner_id, status FROM jobs WHERE attempts < max_attempts AND (

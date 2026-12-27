@@ -253,6 +253,16 @@ def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path,
             sql.Identifier(clone), sql.Identifier(conninfo_to_dict(source)["dbname"])))
     try:
         with ops.connect_local(clone_dsn) as conn:
+            conn.execute("DROP TABLE full_reading_discussion_turns, full_reading_steps, full_reading_sections, "
+                         "full_reading_items, full_reading_plans CASCADE")
+            conn.execute("DROP FUNCTION full_reading_delete_source(), full_reading_delete_derived(), "
+                         "full_reading_delete_for_essay(), privacy_full_reading_delete() CASCADE")
+            conn.execute("ALTER TABLE ai_usage DROP COLUMN scope_digest, DROP COLUMN scope_book_id, "
+                         "DROP COLUMN scope_step, DROP COLUMN estimated_usage_usd")
+            conn.execute("ALTER TABLE reading_essays DROP CONSTRAINT reading_history_fields")
+            conn.execute("""ALTER TABLE reading_essays ADD CONSTRAINT reading_history_fields CHECK (
+                (historical_at IS NULL AND history_complete IS NULL AND source_essay_id IS NULL) OR
+                (historical_at IS NOT NULL AND history_complete IS NOT NULL))""")
             conn.execute("DROP FUNCTION privacy_capture_delete() CASCADE")
             conn.execute("DROP TABLE privacy_restore_guard, privacy_journal_commits, "
                          "privacy_delete_outbox, privacy_installation")

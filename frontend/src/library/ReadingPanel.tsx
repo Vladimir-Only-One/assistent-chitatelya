@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
 import { SelectionActions } from '../discussion/Discussion'
 import { ReadingComparison } from './ReadingComparison'
+import { FullDiscussion } from './FullDiscussion'
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
@@ -16,7 +17,8 @@ type Result = { paragraphs: { text: string; sources: string[] }[]; notes: Note[]
 type Essay = { id: string; run_id: string; status: 'queued' | 'running' | 'failed' | 'ready'
   phase: 'context' | 'generate' | 'verify' | 'complete'; error_code: string | null; created_at: string
   generation_attempts: number
-  settings: { goal: string; mode: Mode; pages: Pages; run_version: number; generator: string }
+  settings: { goal: string; mode: Mode; pages: Pages; run_version: number; generator: string
+    model?: string; style?: string; book_version?: number; execution?: string; plan_digest?: string }
   historical_at?: string | null; history_complete?: boolean | null; source_essay_id?: string | null
   context: Context[]; result?: Result | null }
 type Preview = { suggested_mode: Mode; reason: string; items: Context[]; history_token?: string
@@ -199,6 +201,8 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
     {essay && <article className="reading-result">
       <h5>Эссе · {modes[essay.settings.mode]}</h5>
       <p>Цель: {essay.settings.goal} · анализ v{essay.settings.run_version} · {essay.settings.generator}</p>
+      {essay.settings.generator === 'full-reading-1' && <p>Книга v{essay.settings.book_version} · {essay.settings.model} ·
+        {' '}{essay.settings.style} · {essay.settings.execution === 'fixture' ? 'локальная проверка' : 'внешнее чтение'}</p>}
       {essay.historical_at && <p>Повторное чтение · портрет {new Date(essay.historical_at).toLocaleString('ru-RU')} ·
         {' '}{essay.history_complete ? 'полная история' : 'неполная история'}{essay.source_essay_id && ' · связано с исходным эссе'}</p>}
       <p role="status">{phases[essay.phase]} · {essay.status === 'failed' ? 'Ошибка' : essay.status === 'ready' ? 'Готово' : 'В обработке'}</p>
@@ -206,7 +210,8 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
         {essay.context.map(item => <div key={item.id}><p>{origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</p>
           {item.sources?.map(s => <p key={s.id}>Основание · {s.text ?? s.excerpt ?? 'Недоступно'}</p>)}</div>)}
       </details>
-      {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{essay.generation_attempts >= 2 ?
+      {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{essay.settings.generator === 'full-reading-1' ?
+        <p>Состояние и продолжение доступны в плане полного чтения.</p> : essay.generation_attempts >= 2 ?
         <p>Лимит генерации исчерпан. Можно создать новое эссе.</p> : <button disabled={busy} onClick={() => void action(async () => {
         const next = await api<Essay>(`${base}/${essay.id}/retry`, { method: 'POST' }); setEssay(next)
       })}>Повторить задание</button>}</>}
@@ -218,10 +223,12 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
         {essay.result.paragraphs.map((paragraph, index) => <section key={index} className="reading-paragraph">
           <p>{paragraph.text}</p>
           <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: null }} />
+          {essay.settings.generator === 'full-reading-1' && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} />}
           <div className="reading-notes">
             {essay.result!.notes.filter(note => note.paragraph === index && !hidden.includes(note.kind)).map((note, i) =>
               <aside key={i}><strong>{labels[note.kind]} · {note.provenance}</strong><p>{note.text}</p>
                 <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: essay.result!.notes.indexOf(note) }} />
+                {essay.settings.generator === 'full-reading-1' && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} noteIndex={essay.result!.notes.indexOf(note)} />}
                 {note.quote && <q>{note.quote}</q>}{note.translation && <p>Перевод: {note.translation}</p>}
                 {note.chunk_id && <button onClick={() => openChunk(note.chunk_id!, note.quote)}>Открыть источник</button>}
               </aside>)}

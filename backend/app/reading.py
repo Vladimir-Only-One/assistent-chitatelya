@@ -201,6 +201,9 @@ def remove(db, owner, book, essay):
         lock_owner(conn, owner)
         row_for(conn, owner, book, essay, locked=True)
         erase_for_essays(conn, owner, [essay])
+        if conn.execute("DELETE FROM full_reading_plans WHERE owner_id=%s AND essay_id=%s RETURNING id",
+                        (owner, essay)).fetchone():
+            return
         conn.execute("DELETE FROM reading_essays WHERE owner_id=%s AND book_id=%s AND id=%s", (owner, book, essay))
 
 
@@ -228,6 +231,9 @@ def retry(db, owner, book, essay):
     with db.connect() as conn:
         lock_owner(conn, owner)
         row = row_for(conn, owner, book, essay, locked=True)
+        if conn.execute("SELECT 1 FROM full_reading_plans WHERE owner_id=%s AND essay_id=%s",
+                        (owner, essay)).fetchone():
+            raise Problem("ai_retry")
         job = conn.execute("SELECT * FROM jobs WHERE owner_id=%s AND id=%s FOR UPDATE",
                            (owner, row["job_id"])).fetchone()
         if row["status"] != "failed" or row["generation_attempts"] >= 2 or not job or job["attempts"] >= job["max_attempts"]:
@@ -278,7 +284,12 @@ def fail(db, claim, code):
 def process(db, claim):
     from . import consented_reading as consent
     with db.connect() as conn:
+        full = conn.execute("SELECT 1 FROM full_reading_plans WHERE owner_id=%s AND essay_id=%s",
+                            (claim["owner_id"], UUID(claim["params"]["essay_id"]))).fetchone()
         link = consent.linked(conn, claim["owner_id"], UUID(claim["params"]["essay_id"]))
+    if full:
+        from . import full_reading
+        return full_reading.process(db, claim)
     if link:
         return consent.process(db, claim)
     from .reading_contracts import EssayDraft

@@ -20,6 +20,8 @@ from .interview_api import router as interview_router
 from .books_api import router as books_router
 from .work_api import router as work_router
 from .reading_api import router as reading_router
+from .full_reading_api import router as full_reading_router
+from .full_discussion_api import router as full_discussion_router
 from .discussion_api import router as discussion_router
 from .knowledge_api import router as knowledge_router
 from .book_connections_api import router as book_connections_router
@@ -40,6 +42,7 @@ from .essay_quality_api import router as essay_quality_router
 from .reading_privacy_api import router as reading_privacy_router
 from .real_reading_privacy_api import router as real_reading_privacy_router
 from . import reading_privacy, real_reading_privacy
+from . import full_reading
 from .security import LocalRequests
 from .local_operations import OperationError
 
@@ -60,6 +63,7 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(voice.purge, app.state.db)
                 await asyncio.to_thread(reading_privacy.purge, app.state.db)
                 await asyncio.to_thread(real_reading_privacy.purge, app.state.db)
+                await asyncio.to_thread(full_reading.purge, app.state.db)
             except (psycopg.Error, Problem, OperationError):
                 pass
             await asyncio.sleep(30)
@@ -121,6 +125,8 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.include_router(books_router)
     app.include_router(work_router)
     app.include_router(reading_router)
+    app.include_router(full_reading_router)
+    app.include_router(full_discussion_router)
     app.include_router(reading_privacy_router)
     app.include_router(real_reading_privacy_router)
     app.include_router(discussion_router)
