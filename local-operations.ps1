@@ -1,11 +1,13 @@
 #Requires -Version 7.4
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Backup', 'Verify', 'Restore', 'Diagnose')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Backup', 'Verify', 'Restore', 'Diagnose', 'ReconcilePlan', 'ReconcileApply')][string]$Action,
     [string]$Destination,
     [string]$Backup,
     [string]$TargetDatabase,
-    [string]$TargetStorage
+    [string]$TargetStorage,
+    [string]$Owner,
+    [string]$ConfirmTarget
 )
 
 $ErrorActionPreference = 'Stop'
@@ -30,6 +32,18 @@ switch ($Action) {
         }
         $arguments += @('--backup', [IO.Path]::GetFullPath($Backup),
             '--target-database', $TargetDatabase, '--target-storage', [IO.Path]::GetFullPath($TargetStorage))
+    }
+    { $_ -in 'ReconcilePlan', 'ReconcileApply' } {
+        if (-not $Backup -or -not $TargetDatabase -or -not $TargetStorage -or -not $Owner) {
+            throw 'Specify -Backup, -TargetDatabase, -TargetStorage and -Owner.'
+        }
+        $arguments[2] = if ($Action -eq 'ReconcilePlan') { 'reconcile-plan' } else { 'reconcile-apply' }
+        $arguments += @('--backup', [IO.Path]::GetFullPath($Backup), '--target-database', $TargetDatabase,
+            '--target-storage', [IO.Path]::GetFullPath($TargetStorage), '--owner', $Owner)
+        if ($Action -eq 'ReconcileApply') {
+            if (-not $ConfirmTarget) { throw 'Specify -ConfirmTarget with the exact target database name.' }
+            $arguments += @('--confirm-target', $ConfirmTarget)
+        }
     }
 }
 Push-Location (Join-Path $PSScriptRoot 'backend')

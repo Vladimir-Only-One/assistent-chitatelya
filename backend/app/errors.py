@@ -4,6 +4,7 @@ from fastapi.responses import JSONResponse
 
 
 ERRORS = {
+    "privacy_journal_unavailable": (503, "Журнал удалений недоступен. Проверьте защищённое хранилище журнала."),
     "real_preview_stale": (409, "Снимок устарел, истёк или отозван. Подготовьте новый предпросмотр."),
     "real_preview_selection": (422, "Проверьте выбор фрагментов и элементов портрета."),
     "real_preview_blocked": (422, "Подтверждение заблокировано: проверьте цену и лимиты."),

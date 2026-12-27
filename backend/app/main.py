@@ -41,6 +41,7 @@ from .reading_privacy_api import router as reading_privacy_router
 from .real_reading_privacy_api import router as real_reading_privacy_router
 from . import reading_privacy, real_reading_privacy
 from .security import LocalRequests
+from .local_operations import OperationError
 
 
 def get_llm(request: Request) -> LLM:
@@ -59,7 +60,7 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(voice.purge, app.state.db)
                 await asyncio.to_thread(reading_privacy.purge, app.state.db)
                 await asyncio.to_thread(real_reading_privacy.purge, app.state.db)
-            except psycopg.Error:
+            except (psycopg.Error, Problem, OperationError):
                 pass
             await asyncio.sleep(30)
 
@@ -78,7 +79,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
                interview_provider: InterviewModel | None = None) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Ассистент читателя", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.state.db = Database(settings)
+    app.state.db = Database(settings, runtime=True)
     app.state.llm = (provider if provider is not None else
                      OpenAIResponses(settings) if settings.chat_provider == "openai" else FixtureTechnical())
     app.state.interview_model = (interview_provider if interview_provider is not None else

@@ -4,21 +4,58 @@ from uuid import UUID
 import psycopg
 from psycopg.rows import dict_row
 
-from .config import Settings
+from .config import Settings, privacy_journal_path
 from .errors import Problem
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
+
+
+class JournalConnection(psycopg.Connection):
+    """Persist deletion intent outside PostgreSQL before committing the transaction."""
+
+    def commit(self):
+        from .privacy_journal import prepare_commit, finish_commit
+        from .local_operations import OperationError
+        batch = None
+        try:
+            batch = prepare_commit(self, self.journal_directory)
+            super().commit()
+        except OperationError:
+            self.rollback()
+            self.close()
+            raise Problem("privacy_journal_unavailable") from None
+        except Exception:
+            self.rollback()
+            self.close()
+            raise
+        if batch:
+            # A crash here leaves a pending entry resolved against the source DB marker.
+            finish_commit(*batch)
 
 
 class Database:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, *, runtime=False):
         self.settings = settings
+        self.runtime = runtime
 
     def connect(self):
-        return psycopg.connect(
+        directory = privacy_journal_path(self.settings.book_storage_dir, self.settings.privacy_journal_dir)
+        conn = JournalConnection.connect(
             self.settings.database_url.get_secret_value(), connect_timeout=3, row_factory=dict_row,
         )
+        conn.journal_directory = directory
+        if self.runtime:
+            try:
+                # The guard must not start a transaction before callers set isolation.
+                conn.autocommit = True
+                if not runtime_target_allowed(conn):
+                    raise psycopg.OperationalError("Isolated restore requires reconciliation.")
+                conn.autocommit = False
+            except Exception:
+                conn.close()
+                raise
+        return conn
 
 
 def migrate(db: Database) -> None:
@@ -40,7 +77,18 @@ def schema_ready(conn) -> bool:
     if not conn.execute("SELECT to_regclass('schema_migrations') AS table_name").fetchone()["table_name"]:
         return False
     versions = {row["version"] for row in conn.execute("SELECT version FROM schema_migrations")}
-    return versions == set(range(1, SCHEMA_VERSION + 1))
+    return versions == set(range(1, SCHEMA_VERSION + 1)) and runtime_target_allowed(conn)
+
+
+def runtime_target_allowed(conn) -> bool:
+    if not conn.execute("SELECT to_regclass('privacy_restore_guard') AS name").fetchone()["name"]:
+        name = conn.execute("SELECT current_database() AS name").fetchone()["name"]
+        return not name.startswith("reader_restore_")
+    row = conn.execute("SELECT state FROM privacy_restore_guard WHERE singleton").fetchone()
+    if not row:
+        name = conn.execute("SELECT current_database() AS name").fetchone()["name"]
+        return not name.startswith("reader_restore_")
+    return row["state"] == "reconciled"
 
 
 def lock_owner(conn, owner: UUID) -> None:

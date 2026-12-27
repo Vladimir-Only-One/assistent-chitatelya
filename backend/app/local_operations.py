@@ -22,16 +22,13 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from dotenv import dotenv_values
 
 from .db import SCHEMA_VERSION
+from .local_errors import OperationError
 
 ROOT = Path(__file__).resolve().parents[2]
 FORMAT = 1
 API_PORT = 8000
 COUNTS = ("users", "books", "portrait_items", "reading_essays", "jobs", "ai_usage")
 RESTORE_NAME = re.compile(r"reader_restore_[a-z0-9_]{1,48}\Z")
-
-
-class OperationError(Exception):
-    """A safe message that never contains connection details or application content."""
 
 
 def digest(path):
@@ -177,6 +174,17 @@ def lock_tables(conn):
     conn.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE NOWAIT").format(names))
 
 
+def journal_directory(storage):
+    from .config import privacy_journal_path
+    settings = dotenv_values(ROOT / ".env", interpolate=False) if (ROOT / ".env").is_file() else {}
+    configured = os.environ.get("PRIVACY_JOURNAL_DIR") or settings.get("PRIVACY_JOURNAL_DIR")
+    if configured:
+        path = Path(configured)
+        path = path if path.is_absolute() else ROOT / "backend" / path
+        return privacy_journal_path(Path(storage), path)
+    return privacy_journal_path(Path(storage))
+
+
 def create_backup(dsn, storage, binary, destination, policy=None):
     local_connection(dsn)
     storage = checked_path(storage)
@@ -185,12 +193,20 @@ def create_backup(dsn, storage, binary, destination, policy=None):
         raise OperationError("Create the backup parent directory first.")
     if destination == storage or storage in destination.parents:
         raise OperationError("Backup must be outside book storage.")
+    journal_path = checked_path(journal_directory(storage))
+    if destination == journal_path or journal_path in destination.parents or destination in journal_path.parents:
+        raise OperationError("Backup must be separate from the deletion journal.")
     private_directory(destination)
     marker = destination / "INCOMPLETE"
     marker.write_text("Backup incomplete. Do not restore.\n", encoding="utf-8")
     try:
         with connect_local(dsn, connect_timeout=5) as conn:
             major = server_major(conn, binary)
+            versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
+            privacy = None
+            if versions and versions[-1] >= 23:
+                from .privacy_journal import checkpoint
+                privacy = checkpoint(conn, journal_directory(storage))
             lock_tables(conn)
             version, counts = schema_and_counts(conn)
             originals = books(conn)
@@ -218,7 +234,8 @@ def create_backup(dsn, storage, binary, destination, policy=None):
                      for p in [destination / "database.dump", *(destination / "books").iterdir(),
                                *([destination / "ai-policy.json"] if policy else [])]}
             manifest = {"format": FORMAT, "created_utc": datetime.now(timezone.utc).isoformat(),
-                        "schema_version": version, "postgres_major": major, "counts": counts, "files": files}
+                        "schema_version": version, "postgres_major": major, "counts": counts, "files": files,
+                        "privacy_checkpoint": privacy}
             (destination / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         marker.unlink()
         return manifest
@@ -323,12 +340,27 @@ def restore_isolated(dsn, directory, binary, target_name, target_storage, source
             raise OperationError("Restored database has unvalidated foreign keys.")
     from .config import Settings
     from .db import Database, migrate
+    from uuid import uuid4
     params = local_connection(target_dsn)
     pinned = make_conninfo(target_dsn, hostaddr="127.0.0.1" if params["host"] == "localhost" else params["host"],
                            options="")
     migrate(Database(Settings(database_url=pinned)))
+    token = str(uuid4())
+    backup_hash = digest(directory / "manifest.json")
+    storage_hash = path_fingerprint(target_storage)
+    with connect_local(target_dsn, connect_timeout=5) as conn:
+        conn.execute("DELETE FROM privacy_restore_guard")
+        conn.execute("""INSERT INTO privacy_restore_guard
+            (singleton,token,backup_hash,source_database,storage_hash,state)
+            VALUES (true,%s,%s,%s,%s,'isolated')""",
+                     (token, backup_hash, local_connection(dsn)["dbname"], storage_hash))
+    (target_storage / ".privacy-restore.json").write_text(json.dumps({"token": token}), encoding="utf-8")
     (target_storage / "INCOMPLETE").unlink()
     return counts
+
+
+def path_fingerprint(path):
+    return hashlib.sha256(os.path.normcase(str(checked_path(path))).encode()).hexdigest()
 
 
 def runtime_config():
@@ -436,6 +468,14 @@ def main(argv=None):
     restore.add_argument("--target-database", required=True)
     restore.add_argument("--target-storage", required=True, type=Path)
     commands.add_parser("diagnose")
+    for action in ("reconcile-plan", "reconcile-apply"):
+        command = commands.add_parser(action)
+        command.add_argument("--backup", required=True, type=Path)
+        command.add_argument("--target-database", required=True)
+        command.add_argument("--target-storage", required=True, type=Path)
+        command.add_argument("--owner", required=True, type=UUID)
+        if action == "reconcile-apply":
+            command.add_argument("--confirm-target", required=True)
     args = parser.parse_args(argv)
     try:
         dsn, storage, policy, binary = runtime_config()
@@ -450,6 +490,12 @@ def main(argv=None):
         elif args.command == "restore":
             counts = restore_isolated(dsn, args.backup, binary, args.target_database, args.target_storage, storage)
             print(json.dumps({"restore": "isolated", "counts": counts}))
+        elif args.command.startswith("reconcile-"):
+            from .privacy_reconciliation import reconcile
+            result = reconcile(dsn, storage, binary, args.backup, args.target_database, args.target_storage,
+                               args.owner, apply=args.command == "reconcile-apply",
+                               confirm_target=getattr(args, "confirm_target", None))
+            print(json.dumps(result, indent=2))
         else:
             print(json.dumps(diagnose(dsn, storage), indent=2))
     except OperationError as error:

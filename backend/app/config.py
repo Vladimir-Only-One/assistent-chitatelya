@@ -1,10 +1,19 @@
 from urllib.parse import urlsplit
+import os
 from typing import Literal
 from pathlib import Path
 from decimal import Decimal
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def privacy_journal_path(storage: Path, configured: Path | None = None) -> Path:
+    storage = Path(os.path.abspath(storage))
+    directory = Path(os.path.abspath(configured or storage.parent / "privacy-journal"))
+    if directory == storage or storage in directory.parents or directory in storage.parents:
+        raise ValueError("Deletion journal must be separate from book storage.")
+    return directory
 
 
 class Settings(BaseSettings):
@@ -21,6 +30,7 @@ class Settings(BaseSettings):
     chat_provider: Literal["fixture", "openai"] = "fixture"
     interview_provider: Literal["fixture", "openai"] = "fixture"
     book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"
+    privacy_journal_dir: Path | None = None
     book_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     work_provider: Literal["fixture", "openai"] = "fixture"
     work_openai_approved: bool = False

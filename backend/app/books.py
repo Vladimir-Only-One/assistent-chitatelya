@@ -225,6 +225,8 @@ def process(db, claim):
             conn.execute("""DELETE FROM jobs WHERE owner_id=%s AND type='work' AND id IN
                             (SELECT job_id FROM book_jobs WHERE owner_id=%s AND book_id=%s)""", (owner, owner, book_id))
             conn.execute("DELETE FROM work_runs WHERE owner_id=%s AND book_id=%s", (owner, book_id))
+            # Reprocessing replaces deterministic section IDs rather than deleting the book.
+            conn.execute("SELECT set_config('reader.section_reprocess','on',true)")
             conn.execute("DELETE FROM book_sections WHERE owner_id=%s AND book_id=%s", (owner, book_id))
             for index, section in enumerate(sections):
                 conn.execute("""INSERT INTO book_sections (id,owner_id,book_id,position,heading,page_number,content)

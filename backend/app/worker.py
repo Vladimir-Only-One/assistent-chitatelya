@@ -64,7 +64,7 @@ def run_demo(db: Database, worker_id: UUID, claim: dict):
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = Settings()
-    db = Database(settings)
+    db = Database(settings, runtime=True)
     worker_id = uuid4()
     LOGGER.info("worker_started")
     try:
