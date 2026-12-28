@@ -44,6 +44,7 @@ from .real_reading_privacy_api import router as real_reading_privacy_router
 from . import reading_privacy, real_reading_privacy
 from . import full_reading
 from .security import LocalRequests
+from .cloud_access import router as auth_router
 from .local_operations import OperationError
 
 
@@ -53,6 +54,9 @@ def get_llm(request: Request) -> LLM:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if app.state.db.settings.access_mode == "cloud":
+        from .cloud_storage import check
+        await asyncio.to_thread(check, app.state.db.settings, app.state.db)
     sessions = app.state.private_interviews
 
     async def expire():
@@ -92,7 +96,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
     app.state.external_search_provider = FixtureExternalSearch() if settings.external_provider == "fixture" else None
     app.state.voice_provider = FixtureAudio() if settings.voice_provider == "fixture" else None
     app.add_middleware(LocalRequests, origin=settings.app_origin, book_max_bytes=settings.book_max_bytes,
-                       voice_max_bytes=settings.voice_max_bytes)
+                       voice_max_bytes=settings.voice_max_bytes, cloud=settings.access_mode == "cloud", db=app.state.db)
 
     def handle_problem(code: str) -> Callable:
         async def handler(request: Request, _error: Exception):
@@ -115,6 +119,7 @@ def create_app(settings: Settings | None = None, provider: LLM | None = None,
 
     app.add_exception_handler(RequestValidationError, handle_problem("invalid_request"))
     app.add_exception_handler(psycopg.Error, handle_problem("database_unavailable"))
+    app.include_router(auth_router)
     app.include_router(interests_router)
     app.include_router(portrait_router)
     app.include_router(portrait_retrospective_router)

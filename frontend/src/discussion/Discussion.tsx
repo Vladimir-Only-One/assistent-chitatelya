@@ -37,7 +37,9 @@ export function DiscussionThread({ initial, onClose, selection }: { initial: Con
         <option value="question">Вопрос</option><option value="reflection">Размышление</option>
       </select></label>
       <label>Текст<textarea required maxLength={1200} value={content} onChange={e => setContent(e.target.value)} /></label>
-      <button disabled={!content.trim()}>Сохранить</button><button type="button" onClick={() => setSaving(false)}>Отмена</button>
+      <div className="library-actions">
+        <button disabled={!content.trim()}>Сохранить</button><button type="button" onClick={() => setSaving(false)}>Отмена</button>
+      </div>
     </form>}
     {notice && <p role="status">{notice}</p>}
     <button onClick={onClose}>Скрыть обсуждение</button>
@@ -117,10 +119,12 @@ export function Reflections({ openSource, initialId }: { openSource: (book: stri
     })
   }
   return <section><h2>Вопросы и размышления</h2>
+    <div className="reflection-filters">
     <label>Поиск<input value={query} onChange={e => setQuery(e.target.value)} /></label>
     <label>Статус<select value={status} onChange={e => setStatus(e.target.value)}>
       <option value="">Все</option><option value="open">Открытые</option><option value="closed">Закрытые</option>
     </select></label>
+    </div>
     {error && <p role="alert">{error}</p>}
     {!rows.length && <p>Записей нет.</p>}
     <ul>{rows.map(row => <li key={row.id}><article id={`reflection-${row.id}`} aria-label={row.id === initialId ? 'Выбранная запись' : undefined}>
@@ -140,7 +144,9 @@ export function Reflections({ openSource, initialId }: { openSource: (book: stri
         await api(`/discussion/reflections/${row.id}`, { method: 'PATCH', body: {
           version: editing.version, content: editing.content, status: editing.status } }); setEditing(undefined)
       }) }}><label>Текст<textarea required maxLength={1200} value={editing.content} onChange={e => setEditing({ ...editing, content: e.target.value })} /></label>
-        <button disabled={busy}>Сохранить</button><button type="button" onClick={() => setEditing(undefined)}>Отмена</button></form>}
+        <div className="library-actions">
+          <button disabled={busy}>Сохранить</button><button type="button" onClick={() => setEditing(undefined)}>Отмена</button>
+        </div></form>}
       {deleting === row.id && <p>Удалить запись? Диалог сохранится. <button disabled={busy} onClick={() => void run(async () => {
         await api<void>(`/discussion/reflections/${row.id}`, { method: 'DELETE' }); setDeleting(undefined)
       })}>Подтвердить удаление</button> <button onClick={() => setDeleting(undefined)}>Отмена</button></p>}

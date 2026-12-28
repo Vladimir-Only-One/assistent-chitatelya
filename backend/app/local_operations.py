@@ -190,33 +190,40 @@ def journal_directory(storage):
     return privacy_journal_path(Path(storage))
 
 
-def create_backup(dsn, storage, binary, destination, policy=None):
-    local_connection(dsn)
+def create_backup(dsn, storage, binary, destination, policy=None, *, transport=None, journal_path=None):
+    if transport is None:
+        local_connection(dsn)
+    else:
+        transport.validate(dsn)
     storage = checked_path(storage)
-    destination = outside_project(destination)
+    destination = outside_project(destination) if transport is None else checked_path(destination)
     if not destination.parent.is_dir():
         raise OperationError("Create the backup parent directory first.")
     if destination == storage or storage in destination.parents:
         raise OperationError("Backup must be outside book storage.")
-    journal_path = checked_path(journal_directory(storage))
+    journal_path = checked_path(journal_path or journal_directory(storage))
     if destination == journal_path or journal_path in destination.parents or destination in journal_path.parents:
         raise OperationError("Backup must be separate from the deletion journal.")
     private_directory(destination)
     marker = destination / "INCOMPLETE"
     marker.write_text("Backup incomplete. Do not restore.\n", encoding="utf-8")
     try:
-        with connect_local(dsn, connect_timeout=5) as conn:
+        with (connect_local(dsn, connect_timeout=5) if transport is None else transport.connect(dsn)) as conn:
             major = server_major(conn, binary)
             versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")]
+            lock_tables(conn)
             privacy = None
             if versions and versions[-1] >= 23:
                 from .privacy_journal import checkpoint
-                privacy = checkpoint(conn, journal_directory(storage))
-            lock_tables(conn)
+                privacy = checkpoint(conn, journal_path)
             version, counts = schema_and_counts(conn)
             originals = books(conn)
-            pg_tool(binary, "pg_dump", ["--format=custom", "--no-owner", "--no-acl", "--no-password", "--lock-wait-timeout=5000",
-                    "--file", destination / "database.dump"], dsn)
+            dump_args = ["--format=custom", "--no-owner", "--no-acl", "--no-password", "--lock-wait-timeout=5000",
+                         "--file", destination / "database.dump"]
+            if transport is None:
+                pg_tool(binary, "pg_dump", dump_args, dsn)
+            else:
+                transport.dump(binary, dump_args, dsn)
             (destination / "books").mkdir()
             for key, checksum, size in originals:
                 source = checked_path(storage / key)
@@ -297,7 +304,17 @@ def verify_backup(directory, binary):
         raise OperationError("Invalid manifest or backup composition.") from None
 
 
-def restore_isolated(dsn, directory, binary, target_name, target_storage, source_storage=None):
+def restore_admin(dsn, target_admin_dsn=None):
+    """Only explicit loopback connections may administer an isolated target."""
+    local_connection(dsn)
+    if target_admin_dsn is None:
+        return make_conninfo(dsn, dbname="postgres")
+    if local_connection(target_admin_dsn)["dbname"] != "postgres":
+        raise OperationError("Target cluster connection must use the postgres database.")
+    return target_admin_dsn
+
+
+def restore_isolated(dsn, directory, binary, target_name, target_storage, source_storage=None, *, target_admin_dsn=None):
     params = local_connection(dsn)
     if not RESTORE_NAME.fullmatch(target_name) or target_name == params["dbname"]:
         raise OperationError("Restore requires a new reader_restore_ database name.")
@@ -310,7 +327,7 @@ def restore_isolated(dsn, directory, binary, target_name, target_storage, source
         raise OperationError("Restore storage must be outside the backup and source storage.")
     if target_storage.exists() or not target_storage.parent.is_dir():
         raise OperationError("Restore storage must be a new directory with an existing parent.")
-    admin = make_conninfo(dsn, dbname="postgres")
+    admin = restore_admin(dsn, target_admin_dsn)
     with connect_local(admin, autocommit=True, connect_timeout=5) as conn:
         if server_major(conn, binary) != manifest["postgres_major"]:
             raise OperationError("Restore server version differs from the backup.")
@@ -319,7 +336,7 @@ def restore_isolated(dsn, directory, binary, target_name, target_storage, source
         private_directory(target_storage)
         (target_storage / "INCOMPLETE").write_text("Restore incomplete.\n", encoding="utf-8")
         conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(target_name)))
-    target_dsn = make_conninfo(dsn, dbname=target_name)
+    target_dsn = make_conninfo(admin, dbname=target_name)
     pg_tool(binary, "pg_restore", ["--exit-on-error", "--no-owner", "--no-acl", "--no-password",
             "--dbname", target_name, directory / "database.dump"], target_dsn)
     (target_storage / "books").mkdir()
@@ -472,6 +489,7 @@ def main(argv=None):
     restore.add_argument("--backup", required=True, type=Path)
     restore.add_argument("--target-database", required=True)
     restore.add_argument("--target-storage", required=True, type=Path)
+    restore.add_argument("--separate-local-cluster", action="store_true")
     commands.add_parser("diagnose")
     for action in ("reconcile-plan", "reconcile-apply"):
         command = commands.add_parser(action)
@@ -479,11 +497,18 @@ def main(argv=None):
         command.add_argument("--target-database", required=True)
         command.add_argument("--target-storage", required=True, type=Path)
         command.add_argument("--owner", required=True, type=UUID)
+        command.add_argument("--separate-local-cluster", action="store_true")
         if action == "reconcile-apply":
             command.add_argument("--confirm-target", required=True)
     args = parser.parse_args(argv)
     try:
         dsn, storage, policy, binary = runtime_config()
+        target_admin = None
+        if getattr(args, "separate_local_cluster", False):
+            target_admin = os.environ.get("READER_RESTORE_ADMIN_DSN")
+            if not target_admin:
+                raise OperationError("Set the isolated target admin connection locally.")
+            restore_admin(dsn, target_admin)
         if args.command == "backup":
             manifest = create_backup(dsn, storage, binary, args.destination, policy)
             print(json.dumps({"backup": "complete", "schema": manifest["schema_version"],
@@ -493,13 +518,14 @@ def main(argv=None):
             print(json.dumps({"backup": "verified", "schema": manifest["schema_version"],
                               "counts": manifest["counts"]}))
         elif args.command == "restore":
-            counts = restore_isolated(dsn, args.backup, binary, args.target_database, args.target_storage, storage)
+            counts = restore_isolated(dsn, args.backup, binary, args.target_database, args.target_storage, storage,
+                                      target_admin_dsn=target_admin)
             print(json.dumps({"restore": "isolated", "counts": counts}))
         elif args.command.startswith("reconcile-"):
             from .privacy_reconciliation import reconcile
             result = reconcile(dsn, storage, binary, args.backup, args.target_database, args.target_storage,
                                args.owner, apply=args.command == "reconcile-apply",
-                               confirm_target=getattr(args, "confirm_target", None))
+                               confirm_target=getattr(args, "confirm_target", None), target_admin_dsn=target_admin)
             print(json.dumps(result, indent=2))
         else:
             print(json.dumps(diagnose(dsn, storage), indent=2))

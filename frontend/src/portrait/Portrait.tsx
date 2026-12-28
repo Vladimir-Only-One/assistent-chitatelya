@@ -108,10 +108,13 @@ export function Portrait({ initial }: { initial?: string } = {}) {
     if (selected) void loadDetail(selected)
   }} />
 
-  return <section className="workspace portrait-workspace" aria-label="Мой портрет">
+  return <section className={`workspace portrait-workspace${mode === 'view' && !selected && !notice ? ' is-unselected' : ''}`} aria-label="Мой портрет">
     <aside className="dialog-list portrait-list">
+      <div className="portrait-list-actions">
       <div className="panel-heading"><h2>Элементы</h2><button className="button primary compact" onClick={() => { setMode('create'); setNotice('') }}>Новый элемент</button></div>
       <button type="button" className="button" onClick={() => { setMode('view'); setRetrospective(true) }}>История портрета</button>
+      </div>
+      <div className="portrait-list-filters">
       <label>Поиск по тексту<input type="search" value={query} onChange={event => setQuery(event.target.value)} maxLength={120} /></label>
       <label>Тип элемента<select aria-label="Тип элемента" value={kind} onChange={event => setKind(event.target.value)}>
         <option value="">Все типы</option>
@@ -137,8 +140,9 @@ export function Portrait({ initial }: { initial?: string } = {}) {
       </ul>
       <button className="button compact" type="button" onClick={download} disabled={exporting}>{exporting ? 'Готовим JSON…' : 'Экспорт портрета в JSON'}</button>
       {exportError && <p className="notice error" role="alert">{exportError}</p>}
+      </div>
     </aside>
-    <div className="interests-main">
+    <div className="interests-main portrait-main">
       {notice && <p role="status" className="interest-saved">{notice}</p>}
       {mode === 'create' && <PortraitForm onSaved={item => saved(item, 'Элемент добавлен.')} onCancel={() => setMode('view')} />}
       {mode === 'edit' && detail && <PortraitForm key={detail.id} item={detail} onSaved={item => saved(item, 'Изменения сохранены.')} onCancel={() => setMode('view')} />}

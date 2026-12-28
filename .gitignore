@@ -18,3 +18,4 @@ playwright-report/
 *.dump
 *.backup
 backups/
+/14_text_boundaries.patch

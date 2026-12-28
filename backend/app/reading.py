@@ -262,7 +262,10 @@ def fence(conn, claim):
 def material(conn, row):
     run = work.run_row(conn, row["owner_id"], row["book_id"], row["run_id"])
     chunks = work.chunk_rows(conn, run)
-    source_words = sum(word_count(s["content"]) for s in work.sections(conn, row["owner_id"], row["book_id"]))
+    if str(run["settings"].get("algorithm", "")).startswith("full-reading-"):
+        source_words = sum(word_count(c["content"]) for c in chunks)
+    else:
+        source_words = sum(word_count(s["content"]) for s in work.sections(conn, row["owner_id"], row["book_id"]))
     return json_data({"settings": row["settings"], "context": contexts(conn, row["owner_id"], row["id"]),
                       "source_words": source_words,
                       "genre": run["settings"]["genre"], "work_model": run["result"], "chunks": [

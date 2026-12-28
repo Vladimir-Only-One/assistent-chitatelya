@@ -14,6 +14,7 @@ Quote = Annotated[str, StringConstraints(min_length=1, max_length=240)]
 class StartWork(RequestBody):
     genre: Genre = "fiction"
     chunk_size: ChunkSize = 800
+    new_version: bool = False
 
 
 class SearchWork(RequestBody):

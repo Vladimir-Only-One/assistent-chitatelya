@@ -165,7 +165,7 @@ try {
         }
         Push-Location $backend
         try {
-            Invoke-WithEnvironment @{ DATABASE_URL = $dsn } {
+            Invoke-WithEnvironment @{ DATABASE_URL = $dsn; ACCESS_MODE = 'local' } {
                 & $python -m app.migrate
                 if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
             }
@@ -175,6 +175,7 @@ try {
     $serverEnvironment = $privateEnvironment.Clone()
     $serverEnvironment.DATABASE_URL = $dsn
     $serverEnvironment.APP_ORIGIN = $LocalOrigin
+    $serverEnvironment.ACCESS_MODE = 'local'
     if ('backend' -notin $active) {
         $apiArguments = '-m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log'
         if (Test-Path -LiteralPath $dotenv) { $apiArguments += ' --env-file ../.env' }

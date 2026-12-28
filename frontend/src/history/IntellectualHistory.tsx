@@ -57,8 +57,8 @@ export function IntellectualHistory({ openPortrait, openBook, openReflection, op
       <label>Тип события<select value={kind} onChange={e => { setKind(e.target.value as Kind | ''); setOffset(0) }}>
         <option value="">Все типы</option>{Object.entries(labels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
-      <label>С даты<input type="date" value={start} onChange={e => { setStart(e.target.value); setOffset(0) }} /></label>
-      <label>По дату<input type="date" value={end} onChange={e => { setEnd(e.target.value); setOffset(0) }} /></label>
+      <DateField label="С даты" value={start} onChange={value => { setStart(value); setOffset(0) }} />
+      <DateField label="По дату" value={end} onChange={value => { setEnd(value); setOffset(0) }} />
       <button type="button" onClick={() => setRefresh(n => n+1)}>Обновить историю</button>
     </div>
     {error && <p role="alert">{error}</p>}
@@ -98,3 +98,4 @@ export function IntellectualHistory({ openPortrait, openBook, openReflection, op
     </article>}
   </section>
 }
+import { DateField } from '../components/DateField'

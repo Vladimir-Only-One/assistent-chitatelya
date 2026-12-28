@@ -66,7 +66,7 @@ class Permission(StrictPolicy):
     operation: Operation
     model: str = Field(min_length=1, max_length=100)
     max_input_tokens: int = Field(ge=1, le=16000)
-    max_output_tokens: int = Field(ge=0, le=4096)
+    max_output_tokens: int = Field(ge=0, le=50000)
     max_cost_usd: Decimal = Field(gt=0, max_digits=18, decimal_places=12)
     payload_hashes: list[str] = Field(min_length=1, max_length=1000)
 

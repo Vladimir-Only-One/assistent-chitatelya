@@ -2,22 +2,48 @@ import { useEffect, useRef, useState } from 'react'
 import { api, errorText } from '../api'
 
 type Item = { id: string; version: number; text: string; reason: string }
+type Chapter = { id: string; position: number; heading: string | null }
+type ChapterRange = { start_id: string; end_id: string; start_position: number; end_position: number;
+  start_heading: string | null; end_heading: string | null }
 type Snapshot = { context: Item[]; parts: { section: string; start: number; end: number }[]
-  steps: { kind: string }[]; reserve_usd: string; model: string; book_version: number
+  steps: { kind: string }[]; reserve_usd: string; budget_usd?: string; model: string; book_version: number
   goal: string; style: string; pages: string; categories: string[]; blockers?: string[]
-  input_limit?: number; output_limits?: Record<string, number>; price_version?: string; exclusions?: Record<string, number> }
+  input_limit?: number; output_limits?: Record<string, number>; price_version?: string; exclusions?: Record<string, number>
+  planned_requests?: number; reused_steps?: number; reuse?: { plan_id: string }; version?: string
+  chapter_range?: ChapterRange | null; genre?: string; source_essay_id?: string | null; discussion_id?: string | null }
 type Plan = { id: string; digest: string; snapshot: Snapshot; suggested?: Item[]; state: string
   essay_id?: string | null; done?: number; uncertain?: number; live_available?: boolean
-  progress?: { position: number; state: string }[]; error_code?: string | null
+  progress?: { position: number; state: string; validation_error?: string | null }[]; error_code?: string | null
   usage?: { requests: number; input_tokens: number; output_tokens: number; estimated_usd: string; accounted_usd: string } }
 type History = { id: string; digest: string; state: string; essay_id: string | null; created_at: string }
 type Essay = { id: string; status: string; created_at: string }
+
+const readingErrors: Record<string, string> = {
+  reading_incomplete: 'Ответ модели не завершён. Автоматический повтор запрещён.',
+  reading_refused: 'Модель отказалась выполнить запрос.',
+  reading_response_failed: 'Провайдер сообщил об ошибке ответа.',
+  reading_invalid: 'Ответ не прошёл проверку JSON, структуры или источников.',
+}
+const validationReasons: Record<string, string> = {
+  max_output_tokens: 'Достигнут предел выходных токенов', content_filter: 'Ответ остановлен фильтром',
+  unspecified: 'Причина незавершённого ответа не указана', refusal: 'Отказ модели', json: 'Некорректный JSON',
+  response_failed: 'Ошибка ответа провайдера', schema: 'Неверная структура', source_id: 'Неверная ссылка', quote: 'Цитата не совпала',
+  provenance: 'Происхождение ремарки не соответствует её типу', portrait_link: 'Неверная ссылка на портрет',
+  portrait_version: 'Версия портрета не совпала', paragraph: 'Неверный номер абзаца',
+  length: 'Объём эссе вне заданных пределов', quote_limit: 'Превышен общий объём цитат',
+  source_required: 'Для ремарки нужен источник', legacy_rejected: 'Ответ получен и отклонён. Точная причина ранее не сохранена',
+  personal_note: 'Нет обязательной персональной ремарки', processing: 'Ошибка обработки полученного ответа',
+}
 
 export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEssay: (id: string) => void }) {
   const [goal, setGoal] = useState('')
   const [style, setStyle] = useState('first_person')
   const [pages, setPages] = useState('1-2')
   const [genre, setGenre] = useState('fiction')
+  const [chapters, setChapters] = useState<Chapter[]>([])
+  const [rangeEnabled, setRangeEnabled] = useState(false)
+  const [startChapter, setStartChapter] = useState('')
+  const [endChapter, setEndChapter] = useState('')
   const [source, setSource] = useState('')
   const [discussion, setDiscussion] = useState('')
   const [turns, setTurns] = useState<{ id: string; state: string; snapshot: { question: string } }[]>([])
@@ -33,6 +59,17 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
   const [partText, setPartText] = useState('')
   const key = useRef(crypto.randomUUID())
   const base = '/books/' + bookId + '/full-readings'
+
+  useEffect(() => {
+    let active = true
+    api<Chapter[]>(base + '/chapters').then(rows => {
+      if (!active) return
+      setChapters(rows)
+      setStartChapter(old => old || rows[0]?.id || '')
+      setEndChapter(old => old || rows.at(-1)?.id || '')
+    }).catch(e => { if (active) setError(errorText(e)) })
+    return () => { active = false }
+  }, [base])
 
   useEffect(() => {
     let active = true
@@ -72,9 +109,10 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
   }
   function invalidate() { setPlan(undefined); setConfirmed(false); setDirty(false); setPartText(''); key.current = crypto.randomUUID() }
   async function preview(useSelection = false) {
-    const items = useSelection ? (plan?.suggested ?? []).filter(i => selected.includes(i.id)).map(({ id, version }) => ({ id, version })) : null
+    const items = useSelection ? (plan?.suggested ?? plan?.snapshot.context ?? []).filter(i => selected.includes(i.id)).map(({ id, version }) => ({ id, version })) : null
     const next = await api<Plan>(base + '/preview', { method: 'POST',
-      body: { goal, style, pages, genre, source_essay_id: source || null, discussion_id: discussion || null, items } })
+      body: { goal, style, pages, genre, source_essay_id: source || null, discussion_id: discussion || null, items,
+        chapter_range: rangeEnabled ? { start_id: startChapter, end_id: endChapter } : null } })
     setPlan(next); setSelected(next.snapshot.context.map(i => i.id)); setDirty(false); setConfirmed(false)
     key.current = crypto.randomUUID()
   }
@@ -93,20 +131,56 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
     }
     setPlan(await api<Plan>(base + '/' + plan.id))
   }
+  async function prepareFinal(pages?: string) {
+    if (!plan) return
+    const next = await api<Plan>(base + '/' + plan.id + '/prepare-final', { method: 'POST',
+      ...(pages ? { body: { pages } } : {}) })
+    setPages(next.snapshot.pages)
+    setPlan(next); setConfirmed(false); setDirty(false); setPartText(''); key.current = crypto.randomUUID()
+    setNotice('Локальный план финального эссе подготовлен. Передача не выполнялась.')
+  }
+  async function openPlan(id: string) {
+    const next = await api<Plan>(base + '/' + id)
+    const s = next.snapshot
+    setGoal(s.goal); setStyle(s.style); setPages(s.pages)
+    if (s.genre) setGenre(s.genre)
+    setSource(s.source_essay_id ?? ''); setDiscussion(s.discussion_id ?? '')
+    setRangeEnabled(!!s.chapter_range)
+    if (s.chapter_range) {
+      setStartChapter(s.chapter_range.start_id); setEndChapter(s.chapter_range.end_id)
+    }
+    setSelected(s.context.map(i => i.id)); setConfirmed(false); setDirty(false); setPartText('')
+    key.current = crypto.randomUUID(); setPlan(next)
+  }
   return <section className="library-form" aria-label="Полное персональное чтение">
     <h4>Полное персональное чтение</h4>
-    <p>План охватывает все части книги. Локальная проверка использует вымышленные ответы. Внешняя отправка по умолчанию запрещена.</p>
+    <p>План охватывает выбранные главы или всю книгу. Локальная проверка использует вымышленные ответы. Внешняя отправка по умолчанию запрещена.</p>
     <label>Цель чтения<input maxLength={500} value={goal} onChange={e => { setGoal(e.target.value); invalidate() }} /></label>
     <label>Форма<select value={style} onChange={e => { setStyle(e.target.value); invalidate() }}>
       <option value="first_person">Эссе от первого лица</option><option value="literary">Литературный анализ</option>
     </select></label>
     <label>Объём<select value={pages} onChange={e => { setPages(e.target.value); invalidate() }}>
-      {['1-2', '3-4', '5-6'].map(p => <option key={p}>{p}</option>)}
+      {['1-2', '3-4', '5-6', '6-8'].map(p => <option key={p}>{p}</option>)}
     </select></label>
     <label>Тип произведения<select value={genre} onChange={e => { setGenre(e.target.value); invalidate() }}>
       <option value="fiction">Художественная литература</option><option value="philosophy">Философия</option>
       <option value="education">Учебный текст</option>
     </select></label>
+    <label><input type="checkbox" checked={rangeEnabled} disabled={!chapters.length} onChange={e => {
+      setRangeEnabled(e.target.checked); invalidate()
+    }} /> Выбрать диапазон глав</label>
+    {rangeEnabled && <>
+      <label>Первая глава<select value={startChapter} onChange={e => {
+        const id = e.target.value
+        setStartChapter(id)
+        if (chapters.findIndex(c => c.id === endChapter) < chapters.findIndex(c => c.id === id)) setEndChapter(id)
+        invalidate()
+      }}>{chapters.map(c => <option key={c.id} value={c.id}>{c.position + 1}. {c.heading || 'Без названия'}</option>)}</select></label>
+      <label>Последняя глава включительно<select value={endChapter} onChange={e => {
+        setEndChapter(e.target.value); invalidate()
+      }}>{chapters.slice(chapters.findIndex(c => c.id === startChapter)).map(c =>
+        <option key={c.id} value={c.id}>{c.position + 1}. {c.heading || 'Без названия'}</option>)}</select></label>
+    </>}
     <label>Предыдущее прочтение<select value={source} onChange={e => {
       setSource(e.target.value); setDiscussion(''); setTurns([]); invalidate()
     }}>
@@ -118,10 +192,13 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
     <button disabled={busy || !goal.trim()} onClick={() => void run(() => preview())}>Подготовить локальный план</button>
     {plan && <article>
       <h5>План · {plan.state}</h5>
-      <p>Модель {plan.snapshot.model} · версия книги {plan.snapshot.book_version} · частей {plan.snapshot.parts.length} · запросов {plan.snapshot.steps.length}</p>
+      <p>Модель {plan.snapshot.model} · версия книги {plan.snapshot.book_version} · частей {plan.snapshot.parts.length} · запросов {plan.snapshot.planned_requests ?? plan.snapshot.steps.length}</p>
+      {plan.snapshot.reuse && <p>Повторно используются сохранённые шаги: {plan.snapshot.reused_steps}. Анализ книги не повторяется.</p>}
       <p>Цель: {plan.snapshot.goal} · форма {plan.snapshot.style} · объём {plan.snapshot.pages}</p>
+      {plan.snapshot.chapter_range && <p>Главы включительно · {plan.snapshot.chapter_range.start_heading} —
+        {' '}{plan.snapshot.chapter_range.end_heading}</p>}
       <p>Предел входа {plan.snapshot.input_limit} · пределы выхода {JSON.stringify(plan.snapshot.output_limits)} · тариф {plan.snapshot.price_version}</p>
-      <p>Верхний резерв {plan.snapshot.reserve_usd} USD · {plan.snapshot.categories.join(', ')}</p>
+      <p>Верхний резерв {plan.snapshot.reserve_usd} USD / {plan.snapshot.budget_usd ?? "—"} USD · {plan.snapshot.categories.join(', ')}</p>
       {plan.snapshot.blockers?.map(b => <p role="alert" key={b}>{b}</p>)}
       <small>SHA-256 {plan.digest}</small>
       {plan.state === 'prepared' && <>
@@ -152,9 +229,18 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
       {!!plan.usage?.requests && <p>Учёт: {plan.usage.requests} запросов, вход {plan.usage.input_tokens},
         {' ' }выход {plan.usage.output_tokens}, оценка по тарифу {plan.usage.estimated_usd} USD,
         {' ' }консервативный учёт {plan.usage.accounted_usd} USD.</p>}
-      {plan.error_code && <p role="alert">Ошибка: {plan.error_code}</p>}
+      {plan.error_code && <p role="alert">{readingErrors[plan.error_code] ?? `Ошибка: ${plan.error_code}`}</p>}
+      {plan.state === 'failed' && (!plan.snapshot.reuse || ['full-reading-5', 'full-reading-6', 'full-reading-7', 'full-reading-8', 'full-reading-9'].includes(plan.snapshot.version ?? '')) &&
+        ['source_id', 'quote', 'provenance', 'portrait_link', 'portrait_version', 'paragraph', 'length', 'quote_limit',
+          'source_required', 'legacy_rejected', 'personal_note', 'schema'].includes(plan.progress?.at(-1)?.validation_error ?? '') &&
+        <div className="button-row">
+          <button disabled={busy} onClick={() => void run(() => prepareFinal())}>Подготовить только финальное эссе</button>
+          {plan.snapshot.pages === '3-4' && <button disabled={busy} onClick={() => void run(() => prepareFinal('6-8'))}>
+            Подготовить эссе вдвое длиннее</button>}
+        </div>}
       {!!plan.progress?.length && <details><summary>Покрытие и состояния шагов</summary><ol>
-        {plan.progress.map(p => <li key={p.position}>{plan.snapshot.steps[p.position]?.kind} · {p.state}</li>)}
+        {plan.progress.map(p => <li key={p.position}>{plan.snapshot.steps[p.position]?.kind} · {p.state}
+          {p.validation_error && ` · ${validationReasons[p.validation_error] ?? 'Ошибка проверки'}`}</li>)}
       </ol></details>}
       {['confirmed', 'running'].includes(plan.state) && <button disabled={busy} onClick={() => void run(() => control('pause'))}>Пауза</button>}
       {plan.state === 'paused' && <button disabled={busy} onClick={() => void run(() => control('resume'))}>Продолжить</button>}
@@ -163,7 +249,7 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
     </article>}
     {!!history.length && <details><summary>История полных прочтений</summary>{history.map(h => <p key={h.id}>
       {new Date(h.created_at).toLocaleString('ru-RU')} · {h.state}{h.essay_id && <button onClick={() => openEssay(h.essay_id!)}>Открыть</button>}
-      <button onClick={() => void run(async () => setPlan(await api<Plan>(base + '/' + h.id)))}>План</button>
+      <button onClick={() => void run(() => openPlan(h.id))}>План</button>
     </p>)}</details>}
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

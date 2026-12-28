@@ -64,8 +64,25 @@ export class ApiError extends Error {
   }
 }
 
+let csrfToken: string | null = null
+export function setCsrfToken(token: string | null) { csrfToken = token }
+
+// Only same-origin API paths are accepted. Keep the token in memory.
+export async function apiFetch(path: string, options: RequestInit = {}) {
+  if (!path.startsWith('/api/')) throw new Error('Invalid API path')
+  const headers = new Headers(options.headers)
+  const method = (options.method ?? 'GET').toUpperCase()
+  if (csrfToken && !['GET', 'HEAD', 'OPTIONS'].includes(method)) headers.set('X-CSRF-Token', csrfToken)
+  const response = await fetch(path, { ...options, headers })
+  if (response.status === 401 && !path.startsWith('/api/auth/')) {
+    setCsrfToken(null)
+    window.dispatchEvent(new Event('reader-session-expired'))
+  }
+  return response
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: object; acceptUnavailable?: boolean } = {}): Promise<T> {
-  const response = await fetch(`/api${path}`, {
+  const response = await apiFetch(`/api${path}`, {
     method: options.method ?? 'GET',
     headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

@@ -115,9 +115,11 @@ export function ExternalSources() {
     </section>}
     <section><h3>История поисков</h3>
       {!history.length && <p>История пуста.</p>}
-      {history.map(h => <p key={h.id}><button disabled={busy || !!preview} onClick={() => void run(async () => {
+      <div className="search-history-list">
+      {history.map(h => <button key={h.id} type="button" disabled={busy || !!preview} onClick={() => void run(async () => {
         setResult(await api<Search>('/external/searches/' + h.id))
-      })}>{h.query} · {labels[h.status] ?? h.status}</button></p>)}
+      })}>{h.query} · {labels[h.status] ?? h.status}</button>)}
+      </div>
     </section>
     <section><h3>Сохранённые материалы</h3>
       <label>Поиск по сохранённым<input maxLength={200} value={filter} onChange={e => setFilter(e.target.value)} /></label>

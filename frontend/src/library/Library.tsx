@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, errorText } from '../api'
+import { api, apiFetch, ApiError, errorText } from '../api'
 import { bookErrors, statusLabels, type Book, type BookDetail, type BookFormat, type Section, type SectionText } from './types'
 import { WorkPanel } from './WorkPanel'
 import { ReadingPanel } from './ReadingPanel'
 import { FullReadingPanel } from './FullReadingPanel'
 import { ReadingPrivacy } from './ReadingPrivacy'
 import { RealReadingPrivacy } from './RealReadingPrivacy'
+import { OpenAIUsage, UnlinkedUsage } from './OpenAIUsage'
+import { SourceMetadata } from './SourceMetadata'
 import './library.css'
 
 function message(error: unknown) {
@@ -67,7 +69,7 @@ export function Library({ source, openPortrait }: { source?: LibrarySource; open
     for (const [key, value] of Object.entries({ title, author, edition, language })) form.append(key, value)
     setBusy(true)
     try {
-      const response = await fetch('/api/books', { method: 'POST', body: form })
+      const response = await apiFetch('/api/books', { method: 'POST', body: form })
       const data = await response.json()
       if (!response.ok) throw new ApiError(data.error?.message ?? 'Не удалось загрузить книгу.', response.status, data.error?.code)
       setSelected(data.book.id)
@@ -89,6 +91,7 @@ export function Library({ source, openPortrait }: { source?: LibrarySource; open
     <h2>Библиотека</h2>
     <RealReadingPrivacy />
     <ReadingPrivacy />
+    <UnlinkedUsage />
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
     <div className="library-layout">
@@ -137,6 +140,7 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
   const [busy, setBusy] = useState(false)
   const sourceRef = useRef<HTMLElement>(null)
   const readingRef = useRef<HTMLElement>(null)
+  const pageHistory = useRef<number[]>([])
   const [openedEssay, setOpenedEssay] = useState<string>()
 
   useEffect(() => {
@@ -148,9 +152,12 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
     try { await run() } catch (problem) { setError(message(problem)) }
     finally { setBusy(false) }
   }
-  function read(next: Section, offset = 0) {
+  function read(next: Section, offset = 0, direction: 'open' | 'next' | 'previous' = 'open') {
     void action(async () => {
-      const result = await api<SectionText>(`/books/${book.id}/sections/${next.id}?offset=${offset}`)
+      const result = await api<SectionText>(`/books/${book.id}/sections/${next.id}?offset=${offset}&page=true`)
+      if (direction === 'open') pageHistory.current = []
+      else if (direction === 'next' && part) pageHistory.current.push(part.offset)
+      else if (direction === 'previous') pageHistory.current.pop()
       setSection(next); setPart(result)
     })
   }
@@ -164,13 +171,11 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
     <h3>{book.title}</h3>
     <p>{book.author} · {book.format.toUpperCase()} · {statusLabels[book.status]}</p>
     <p>{book.original_name} · {book.size_bytes} байт</p>
-    {Object.keys(book.source_metadata).length > 0 && <details>
-      <summary>Метаданные исходного файла</summary>
-      {Object.entries(book.source_metadata).map(([key, value]) => <p key={key}>{key} · {value}</p>)}
-    </details>}
+    <SourceMetadata metadata={book.source_metadata} />
+    <OpenAIUsage bookId={book.id} />
     {book.error_code && <p role="alert">{bookErrors[book.error_code] ?? 'Не удалось обработать книгу.'}</p>}
     {error && <p role="alert">{error}</p>}
-    {editing ? <form className="library-form" onSubmit={event => {
+    {editing && <form className="library-form" onSubmit={event => {
       event.preventDefault()
       void action(async () => {
         changed(await api<BookDetail>(`/books/${book.id}`, { method: 'PATCH', body: { ...fields, version: book.version } }))
@@ -181,11 +186,14 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
         {['Название', 'Автор', 'Издание', 'Язык'][index]}<input required={index < 2} maxLength={key === 'language' ? 40 : 300}
           value={fields[key]} onChange={event => setFields({ ...fields, [key]: event.target.value })} />
       </label>)}
-      <button disabled={busy}>Сохранить</button><button type="button" onClick={() => setEditing(false)}>Отмена</button>
-    </form> : <button onClick={() => {
-      setFields({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' }); setEditing(true)
-    }}>Редактировать метаданные</button>}
+      <div className="library-actions">
+        <button disabled={busy}>Сохранить</button><button type="button" onClick={() => setEditing(false)}>Отмена</button>
+      </div>
+    </form>}
     <div className="library-actions">
+      {!editing && <button onClick={() => {
+        setFields({ title: book.title, author: book.author, edition: book.edition ?? '', language: book.language ?? '' }); setEditing(true)
+      }}>Редактировать метаданные</button>}
       <button disabled={busy || !['ready', 'failed'].includes(book.status)} onClick={() => void action(async () => {
         changed(await api<BookDetail>(`/books/${book.id}/reprocess`, { method: 'POST' })); setPart(undefined)
       })}>Повторить обработку</button>
@@ -223,9 +231,10 @@ function BookCard({ book, changed, initialEssay, initialSection, initialOffset, 
         <p>Позиция {part.offset} из {part.chars}</p>
         <pre className="library-text">{part.content}</pre>
         <div className="library-actions">
-          <button disabled={busy || part.offset === 0} onClick={() => read(section, Math.max(0, part.offset - 12000))}>Назад</button>
+          <button disabled={busy || part.offset === 0} onClick={() => read(section,
+            pageHistory.current.at(-1) ?? Math.max(0, part.offset - 12000), 'previous')}>Назад</button>
           <button disabled={busy || part.offset + Array.from(part.content).length >= part.chars}
-            onClick={() => read(section, part.offset + Array.from(part.content).length)}>Далее</button>
+            onClick={() => read(section, part.offset + Array.from(part.content).length, 'next')}>Далее</button>
         </div>
       </section>}
     </>}

@@ -66,7 +66,9 @@ def test_coverage_versions_comparison_and_deletion(client, db):
         assert conn.execute("SELECT count(*) n FROM work_chunks WHERE analysis IS NOT NULL AND embedding IS NOT NULL").fetchone()["n"] == len(parts)
     assert client.patch("/api/portrait/" + person["id"], json={"version": 1, "content": "Выбор допускает сомнение"}).status_code == 200
     p2 = preview(client, path, source_essay_id=essay1, style="literary")
-    essay2 = launch(client, path, p2).json()["essay_id"]
+    second = launch(client, path, p2)
+    assert second.status_code == 202, (second.text, p2["snapshot"]["blockers"])
+    essay2 = second.json()["essay_id"]
     finish(db)
     two = client.get(path + "/readings/" + essay2).json()
     assert two["context"][0]["version"] == 2 and two["source_essay_id"] == essay1
@@ -199,7 +201,7 @@ def test_metered_scope_budget_and_uncertain_outcome(db, tmp_path):
               "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
               "budget_usd": "1", "max_requests": 2, "permissions": [{
                   "operation": "full_reading", "model": full.MODEL, "max_input_tokens": 16000,
-                  "max_output_tokens": 4096, "max_cost_usd": "0.1", "payload_hashes": [stamp]}]}
+                  "max_output_tokens": 50000, "max_cost_usd": "0.1", "payload_hashes": [stamp]}]}
     path = tmp_path / "policy.json"
     path.write_text(json.dumps(policy), encoding="utf-8")
     settings = db.settings.model_copy(update={"ai_external_enabled": True, "ai_policy_file": path,
@@ -250,7 +252,7 @@ def test_live_approval_requires_separate_privacy_and_budget_decision(client, db,
     policy = {"version": "fixture", "pilot_id": "full-reading-test", "enabled": True, "expires_at": expiry,
               "budget_usd": "0.9", "max_requests": len(p["snapshot"]["steps"]), "permissions": [{
                   "operation": "full_reading", "model": full.MODEL, "max_input_tokens": 16000,
-                  "max_output_tokens": 4096, "max_cost_usd": "0.1", "payload_hashes": [p["digest"]]}]}
+                  "max_output_tokens": 50000, "max_cost_usd": "0.1", "payload_hashes": [p["digest"]]}]}
     approval = {"version": "full-reading-approval-1", "plan_digest": p["digest"], "owner": str(owner),
                 "model": full.MODEL, "expires_at": expiry, "budget_usd": "1", "rights_confirmed": True,
                 "categories_confirmed": True, "retention_reviewed": True, "project_settings_reviewed": True,

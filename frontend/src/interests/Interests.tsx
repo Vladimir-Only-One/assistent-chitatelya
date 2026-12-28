@@ -71,9 +71,12 @@ export function Interests({ initial }: { initial?: string } = {}) {
 
   return <section className="workspace interests-workspace" aria-label="Карта интересов">
     <aside className="dialog-list interests-list">
-      <div className="panel-heading"><h2>Темы</h2><button className="button primary compact" onClick={() => setNewUnder('')}>Новая тема</button></div>
-      <label htmlFor="interest-search" className="help">Поиск по названию</label>
-      <input id="interest-search" type="search" value={search} onChange={event => setSearch(event.target.value)} />
+      <div className="interests-filters">
+        <div className="panel-heading"><h2>Темы</h2><button className="button primary compact" onClick={() => setNewUnder('')}>Новая тема</button></div>
+        <label htmlFor="interest-search" className="help">Поиск по названию</label>
+        <input id="interest-search" type="search" value={search} onChange={event => setSearch(event.target.value)} />
+      </div>
+      <div className="interests-results">
       {!topics && !loadError && <p className="muted" role="status">Загружаем темы…</p>}
       {loadError && <p className="notice error" role="alert">{loadError} <button className="text-button" onClick={reload}>Повторить загрузку</button></p>}
       {topics && !visible.length && <p className="muted">{query ? 'Темы не найдены.' : 'Тем пока нет.'}</p>}
@@ -84,8 +87,9 @@ export function Interests({ initial }: { initial?: string } = {}) {
           </button>
         </li>)}
       </ul>
+      </div>
     </aside>
-    <div className="interests-main">
+    <div className={`interests-main${newUnder === undefined && !active && !notice ? ' is-empty' : ''}`}>
       {notice && <p className="interest-saved" role="status">{notice}</p>}
       {newUnder !== undefined ? <TopicCreator key={newUnder} rows={rows} initialParent={newUnder} onSave={added}
         onCancel={() => setNewUnder(undefined)} onOpen={openExisting} /> : active ?

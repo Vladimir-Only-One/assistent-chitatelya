@@ -7,6 +7,8 @@ from decimal import Decimal
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .passwords import valid_hash
+
 
 def privacy_journal_path(storage: Path, configured: Path | None = None) -> Path:
     storage = Path(os.path.abspath(storage))
@@ -17,10 +19,12 @@ def privacy_journal_path(storage: Path, configured: Path | None = None) -> Path:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     database_url: SecretStr = SecretStr("postgresql://reader:reader-local@127.0.0.1:5432/reader")
     app_origin: str = "http://127.0.0.1:8080"
+    access_mode: Literal["local", "cloud"] = "local"
+    cloud_password_hash: SecretStr = SecretStr("")
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = ""
     openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
@@ -32,6 +36,7 @@ class Settings(BaseSettings):
     interview_provider: Literal["fixture", "openai"] = "fixture"
     book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"
     privacy_journal_dir: Path | None = None
+    cloud_storage_root: Path | None = None
     book_max_bytes: int = Field(default=20 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
     work_provider: Literal["fixture", "openai"] = "fixture"
     work_openai_approved: bool = False
@@ -64,13 +69,23 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def check_runtime_limits(self):
         origin = urlsplit(self.app_origin)
-        if (
-            origin.scheme != "http"
-            or origin.hostname != "127.0.0.1"
-            or self.app_origin != f"http://{origin.netloc}"
-            or origin.username is not None
-        ):
-            raise ValueError("APP_ORIGIN must be an HTTP loopback origin on 127.0.0.1")
+        if self.access_mode == "local":
+            if (origin.scheme != "http" or origin.hostname != "127.0.0.1"
+                    or self.app_origin != f"http://{origin.netloc}" or origin.username is not None):
+                raise ValueError("Local APP_ORIGIN must be an HTTP loopback origin on 127.0.0.1")
+        else:
+            if (origin.scheme != "https" or not origin.hostname or origin.username is not None
+                    or self.app_origin != f"https://{origin.netloc}" or "*" in origin.netloc
+                    or not valid_hash(self.cloud_password_hash.get_secret_value())):
+                raise ValueError("Cloud access requires an exact HTTPS origin and a valid password hash")
+            try:
+                origin.port
+            except ValueError:
+                raise ValueError("Invalid cloud origin port") from None
+            if (self.ai_external_enabled or self.chat_provider != "fixture"
+                    or self.interview_provider != "fixture" or self.work_provider != "fixture"
+                    or self.work_openai_approved or self.ai_policy_file or self.full_reading_approval_file):
+                raise ValueError("External AI access must be disabled in cloud mode")
         if self.job_lease_seconds <= self.demo_step_seconds + self.worker_poll_seconds:
             raise ValueError("Job lease must exceed step delay plus poll delay")
         if self.worker_stale_seconds <= max(self.demo_step_seconds, self.worker_poll_seconds):

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DateField } from '../components/DateField'
 
 import { api, dateTime, errorText } from '../api'
 import type { Topic } from '../interests/types'
@@ -109,7 +110,7 @@ export function PortraitRetrospective({ topics, onClose }: { topics: Topic[]; on
         <button type="button" disabled={offset + 50 >= events.total} onClick={() => setOffset(n => n+50)}>Раньше</button></div>
     </>}
     <form onSubmit={e => { e.preventDefault(); chooseDate() }}>
-      <label>Дата и время состояния <input type="datetime-local" step="1" value={input} onChange={e => setInput(e.target.value)} required /></label>
+      <DateField label="Дата и время состояния" type="datetime-local" value={input} onChange={setInput} required />
       <button type="submit">Показать состояние</button>
     </form>
     {stateError && <p role="alert">{stateError} <button type="button" onClick={() => setRefresh(n => n+1)}>Повторить загрузку</button></p>}

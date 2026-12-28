@@ -129,6 +129,49 @@ def section_text(db, owner, book_id, section_id, offset, limit):
         return {**row, "offset": offset}
 
 
+def page_end(text, limit):
+    """Return a page ending after whitespace, or None for an oversized word."""
+    if len(text) <= limit:
+        return len(text)
+    boundaries = list(re.finditer(r"\s+", text[:limit]))
+    return boundaries[-1].end() if boundaries else None
+
+
+def section_page(db, owner, book_id, section_id, offset, limit):
+    """Read a word-aligned page. Exact source/consent slices use section_text."""
+    with db.connect() as conn:
+        book = book_row(conn, owner, book_id)
+        if book["status"] != "ready":
+            raise Problem("book_not_ready")
+        row = conn.execute("""WITH section AS (
+            SELECT id,position,heading,page_number,content FROM book_sections
+            WHERE owner_id=%s AND book_id=%s AND id=%s
+        ), positioned AS (
+            SELECT *, CASE
+                WHEN %s >= char_length(content) THEN char_length(content)
+                WHEN %s = 0 OR substring(content FROM %s FOR 1) ~ '[[:space:]]'
+                    OR substring(content FROM %s FOR 1) ~ '[[:space:]]' THEN %s
+                ELSE char_length(regexp_replace(left(content, %s), '[^[:space:]]+$', ''))
+            END AS start FROM section
+        ) SELECT id,position,heading,page_number,char_length(content) AS chars,
+                 start AS offset,substring(content FROM start+1 FOR %s) AS content
+          FROM positioned""", (owner, book_id, section_id, offset, offset, offset,
+                               offset + 1, offset, offset, limit + 1)).fetchone()
+        if row is None:
+            raise Problem("not_found")
+        content = row["content"]
+        end = page_end(content, limit)
+        if end is None:
+            # A single word exceeds the page size. Preserve it in full.
+            tail = conn.execute("""SELECT substring(content FROM %s) AS content FROM book_sections
+                WHERE owner_id=%s AND book_id=%s AND id=%s""",
+                (row["offset"] + 1, owner, book_id, section_id)).fetchone()["content"]
+            match = re.search(r"\s+", tail)
+            end = match.end() if match else len(tail)
+            content = tail
+        return {**row, "content": content[:end]}
+
+
 def reprocess(db, owner, book_id):
     with db.connect() as conn:
         lock_owner(conn, owner)
@@ -141,6 +184,8 @@ def reprocess(db, owner, book_id):
         if conn.execute("SELECT 1 FROM reading_essays WHERE owner_id=%s AND book_id=%s AND status IN ('queued','running')",
                         (owner, book_id)).fetchone():
             raise Problem("conflict")
+        # Check before changing status or enqueuing. The worker verifies again before reading.
+        storage(db).read_verified(row["storage_key"], row["sha256"])
         enqueue(conn, db, owner, book_id)
         conn.execute("""UPDATE books SET status='queued',error_code=NULL,version=version+1,updated_at=clock_timestamp()
                         WHERE owner_id=%s AND id=%s""", (owner, book_id))
@@ -197,9 +242,7 @@ def process(db, claim):
         conn.execute("UPDATE books SET status='processing',updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s",
                      (owner, book_id))
     try:
-        content = storage(db).read(row["storage_key"])
-        if hashlib.sha256(content).hexdigest() != row["sha256"]:
-            raise Problem("book_damaged")
+        content = storage(db).read_verified(row["storage_key"], row["sha256"])
         sections, metadata = extract_book(row["format"], content)
         failure = None
     except Problem as error:
@@ -211,23 +254,18 @@ def process(db, claim):
         lease = conn.execute(f"SELECT id FROM jobs WHERE {jobs.CURRENT_LEASE} FOR UPDATE", jobs.lease_params(claim)).fetchone()
         if not current or not lease:
             return
+        existing = conn.execute("""SELECT heading,page_number,content FROM book_sections
+                                   WHERE owner_id=%s AND book_id=%s ORDER BY position""", (owner, book_id)).fetchall()
+        if not failure and existing and existing != sections:
+            failure = "book_reprocess_changed"
         if failure:
-            conn.execute("""UPDATE books SET status='failed',error_code=%s,version=version+1,updated_at=clock_timestamp()
-                            WHERE owner_id=%s AND id=%s""", (failure, owner, book_id))
+            # Keep previously extracted text and all derived history available on a failed retry.
+            conn.execute("""UPDATE books SET status=%s,error_code=%s,version=version+1,updated_at=clock_timestamp()
+                            WHERE owner_id=%s AND id=%s""", ("ready" if existing else "failed", failure, owner, book_id))
             conn.execute("""UPDATE jobs SET status='failed',error_code=%s,lease_id=NULL,lease_expires_at=NULL,
                             updated_at=clock_timestamp() WHERE owner_id=%s AND id=%s""", (failure, owner, job_id))
             return
-        existing = conn.execute("""SELECT heading,page_number,content FROM book_sections
-                                   WHERE owner_id=%s AND book_id=%s ORDER BY position""", (owner, book_id)).fetchall()
-        if existing != sections:
-            from .discussion import erase_for_book
-            erase_for_book(conn, owner, book_id)
-            conn.execute("""DELETE FROM jobs WHERE owner_id=%s AND type='work' AND id IN
-                            (SELECT job_id FROM book_jobs WHERE owner_id=%s AND book_id=%s)""", (owner, owner, book_id))
-            conn.execute("DELETE FROM work_runs WHERE owner_id=%s AND book_id=%s", (owner, book_id))
-            # Reprocessing replaces deterministic section IDs rather than deleting the book.
-            conn.execute("SELECT set_config('reader.section_reprocess','on',true)")
-            conn.execute("DELETE FROM book_sections WHERE owner_id=%s AND book_id=%s", (owner, book_id))
+        if not existing:
             for index, section in enumerate(sections):
                 conn.execute("""INSERT INTO book_sections (id,owner_id,book_id,position,heading,page_number,content)
                                 VALUES (%s,%s,%s,%s,%s,%s,%s)""",

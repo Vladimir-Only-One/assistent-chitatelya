@@ -52,7 +52,7 @@ export function ReadingComparison({ bookId, essays, openSource, openPortrait }: 
     try { setResult(await api<Comparison>(`/books/${bookId}/reading-comparison?` + new URLSearchParams({ left, right }))) }
     catch (e) { setError(errorText(e)) } finally { setBusy(false) }
   }
-  return <section aria-label="Сравнение прочтений">
+  return <section className="reading-comparison" aria-label="Сравнение прочтений">
     <button type="button" onClick={toggle}>{open ? 'Закрыть сравнение' : 'Сравнить прочтения'}</button>
     {open && <><h5>Сравнение прочтений</h5>
       {ready.length < 2 ? <p>Для сравнения нужны два готовых эссе этой книги.</p> : <>

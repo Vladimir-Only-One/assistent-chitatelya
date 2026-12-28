@@ -1,6 +1,21 @@
 .interests-workspace { grid-template-columns: minmax(200px, 310px) minmax(0, 1fr); }
 .interests-main { display: grid; gap: 12px; min-width: 0; }
 .interests-list { gap: 9px; }
+.interests-filters, .interests-results { display: grid; gap: 9px; min-width: 0; align-content: start; }
+.interests-workspace:has(.interests-main.is-empty) {
+  grid-template-rows: auto auto;
+  row-gap: 0;
+  align-items: stretch;
+}
+.interests-workspace:has(.interests-main.is-empty) .interests-list {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.interests-workspace:has(.interests-main.is-empty) .interests-results { padding-top: 12px; }
+.interests-main.is-empty { grid-column: 2; grid-row: 1; align-self: stretch; }
+.interests-main.is-empty > .panel.empty { min-height: 0; height: 100%; }
 .interests-list input, .interest-editor input, .interest-editor select {
   width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #b6c1b6; border-radius: 8px;
   background: #fff; color: inherit; font: inherit;
@@ -9,6 +24,7 @@
 .interest-topics { display: grid; gap: 6px; list-style: none; padding: 0; margin: 0; max-height: 60vh; overflow-y: auto; }
 .interest-topics li { padding-inline-start: calc(var(--topic-depth) * 11px + 3px); padding-top: 3px; padding-bottom: 3px; }
 .interest-topics button { width: 100%; min-width: 0; }
+.interest-topics .dialog-link { display: grid; gap: 4px; text-align: left; }
 .interest-editor h2 { overflow-wrap: anywhere; }
 .interest-fields { border: 0; min-width: 0; padding: 0; margin: 0; }
 .interest-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -26,6 +42,10 @@
 
 @media (max-width: 650px) {
   .interests-workspace { grid-template-columns: minmax(0, 1fr); }
+  .interests-workspace:has(.interests-main.is-empty) { grid-template-rows: auto auto; row-gap: 18px; }
+  .interests-workspace:has(.interests-main.is-empty) .interests-list { grid-column: 1; grid-row: 1; grid-template-rows: auto auto; }
+  .interests-main.is-empty { grid-column: 1; grid-row: 2; }
+  .interests-main.is-empty > .panel.empty { min-height: 165px; }
   .interest-topics { max-height: 12rem; }
 }
 

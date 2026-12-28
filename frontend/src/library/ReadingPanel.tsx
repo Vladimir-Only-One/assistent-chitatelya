@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { DateField } from '../components/DateField'
 import { api, errorText } from '../api'
 import { SelectionActions } from '../discussion/Discussion'
 import { ReadingComparison } from './ReadingComparison'
 import { FullDiscussion } from './FullDiscussion'
+
+function isFullReading(generator: string) {
+  return /^full-reading-\d+$/.test(generator)
+}
 
 type Mode = 'neutral' | 'moderate' | 'deep'
 type Pages = '1-2' | '3-4' | '5-6'
@@ -162,8 +168,8 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
           {eventError && <p role="alert">{eventError} <button type="button" onClick={() => setEventRetry(n => n+1)}>Повторить загрузку событий</button></p>}
           {events && <div><button type="button" disabled={!eventOffset} onClick={() => setEventOffset(n => Math.max(0, n-50))}>Новее</button>
             <button type="button" disabled={eventOffset+50 >= events.total} onClick={() => setEventOffset(n => n+50)}>Раньше</button></div>}
-          <label>Дата и время портрета<input type="datetime-local" step="1" value={dateInput} onChange={e => {
-            setDateInput(e.target.value); setHistoryAt(''); invalidate() }} /></label>
+          <DateField label="Дата и время портрета" type="datetime-local" value={dateInput} onChange={value => {
+            setDateInput(value); setHistoryAt(''); invalidate() }} />
           <label>Исходное эссе (необязательно)<select value={sourceEssay} onChange={e => { setSourceEssay(e.target.value); setHistoryConfirmed(false); changed() }}>
             <option value="">Без исходного эссе</option>{essays.filter(e => e.status === 'ready').map(e => <option key={e.id} value={e.id}>
               {new Date(e.created_at).toLocaleString('ru-RU')} · анализ v{e.settings.run_version}</option>)}
@@ -201,7 +207,7 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
     {essay && <article className="reading-result">
       <h5>Эссе · {modes[essay.settings.mode]}</h5>
       <p>Цель: {essay.settings.goal} · анализ v{essay.settings.run_version} · {essay.settings.generator}</p>
-      {essay.settings.generator === 'full-reading-1' && <p>Книга v{essay.settings.book_version} · {essay.settings.model} ·
+      {isFullReading(essay.settings.generator) && <p>Книга v{essay.settings.book_version} · {essay.settings.model} ·
         {' '}{essay.settings.style} · {essay.settings.execution === 'fixture' ? 'локальная проверка' : 'внешнее чтение'}</p>}
       {essay.historical_at && <p>Повторное чтение · портрет {new Date(essay.historical_at).toLocaleString('ru-RU')} ·
         {' '}{essay.history_complete ? 'полная история' : 'неполная история'}{essay.source_essay_id && ' · связано с исходным эссе'}</p>}
@@ -210,7 +216,7 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
         {essay.context.map(item => <div key={item.id}><p>{origins[item.origin]} · {origins[item.confirmation]} · v{item.version} · {item.content}</p>
           {item.sources?.map(s => <p key={s.id}>Основание · {s.text ?? s.excerpt ?? 'Недоступно'}</p>)}</div>)}
       </details>
-      {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{essay.settings.generator === 'full-reading-1' ?
+      {essay.status === 'failed' && <><p role="alert">{essay.error_code}</p>{isFullReading(essay.settings.generator) ?
         <p>Состояние и продолжение доступны в плане полного чтения.</p> : essay.generation_attempts >= 2 ?
         <p>Лимит генерации исчерпан. Можно создать новое эссе.</p> : <button disabled={busy} onClick={() => void action(async () => {
         const next = await api<Essay>(`${base}/${essay.id}/retry`, { method: 'POST' }); setEssay(next)
@@ -223,19 +229,36 @@ export function ReadingPanel({ bookId, openSource, initialEssay, openPortrait }:
         {essay.result.paragraphs.map((paragraph, index) => <section key={index} className="reading-paragraph">
           <p>{paragraph.text}</p>
           <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: null }} />
-          {essay.settings.generator === 'full-reading-1' && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} />}
+          {isFullReading(essay.settings.generator) && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} />}
           <div className="reading-notes">
             {essay.result!.notes.filter(note => note.paragraph === index && !hidden.includes(note.kind)).map((note, i) =>
               <aside key={i}><strong>{labels[note.kind]} · {note.provenance}</strong><p>{note.text}</p>
+                {(note.quote || note.translation) && <div className="reading-note-evidence">
+                  {note.quote && <q>{note.quote}</q>}{note.translation && <p>Перевод: {note.translation}</p>}
+                  {note.chunk_id && <button onClick={() => openChunk(note.chunk_id!, note.quote)}>Открыть источник</button>}
+                </div>}
+                {!note.quote && !note.translation && note.chunk_id &&
+                  <button onClick={() => openChunk(note.chunk_id!)}>Открыть источник</button>}
                 <SelectionActions selection={{ essay_id: essay.id, paragraph: index, note_index: essay.result!.notes.indexOf(note) }} />
-                {essay.settings.generator === 'full-reading-1' && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} noteIndex={essay.result!.notes.indexOf(note)} />}
-                {note.quote && <q>{note.quote}</q>}{note.translation && <p>Перевод: {note.translation}</p>}
-                {note.chunk_id && <button onClick={() => openChunk(note.chunk_id!, note.quote)}>Открыть источник</button>}
+                {isFullReading(essay.settings.generator) && <FullDiscussion bookId={bookId} essayId={essay.id} paragraph={index} noteIndex={essay.result!.notes.indexOf(note)} />}
               </aside>)}
             {paragraph.sources.map(id => <button key={id} onClick={() => openChunk(id)}>Источник абзаца</button>)}
           </div>
         </section>)}
         {essay.result.limitations.map((text, i) => <p key={i}><small>{text}</small></p>)}
+        {createPortal(<div id="essay-print-root">
+          <h1>Персональное эссе</h1>
+          <p>{essay.settings.goal}</p>
+          {essay.result.paragraphs.map((paragraph, index) => <section key={index}>
+            <p>{paragraph.text}</p>
+            {essay.result!.notes.filter(note => note.paragraph === index).map((note, i) =>
+              <aside key={i}><strong>{labels[note.kind]} · {note.provenance}</strong><p>{note.text}</p>
+                {note.quote && <blockquote>{note.quote}</blockquote>}
+                {note.translation && <p>Перевод: {note.translation}</p>}
+              </aside>)}
+          </section>)}
+          {essay.result.limitations.map((text, i) => <p key={i}>{text}</p>)}
+        </div>, document.body)}
         <a href={`/api${base}/${essay.id}/markdown`} download>Экспорт Markdown</a>
         <button onClick={() => window.print()}>Печать</button>
       </>}

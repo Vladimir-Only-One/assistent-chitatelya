@@ -1,4 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { DateField } from '../components/DateField'
 
 import { api, ApiError, type Dialog, type History, errorText } from '../api'
 import type { Topic } from '../interests/types'
@@ -117,8 +118,8 @@ export function PortraitForm({ item, onSaved, onCancel }: { item?: Item; onSaved
         </div>
         {topicsError && <p className="notice error" role="alert">{topicsError} <button type="button" className="text-button" onClick={loadTopics}>Повторить загрузку тем</button></p>}
         <div className="portrait-form-grid">
-          <label>Актуально с<input type="date" value={values.valid_from ?? ''} onChange={event => setField('valid_from', event.target.value || null)} /></label>
-          <label>Актуально по<input type="date" value={values.valid_until ?? ''} min={values.valid_from ?? undefined} onChange={event => setField('valid_until', event.target.value || null)} /></label>
+          <DateField label="Актуально с" value={values.valid_from ?? ''} onChange={value => setField('valid_from', value || null)} />
+          <DateField label="Актуально по" value={values.valid_until ?? ''} min={values.valid_from ?? undefined} onChange={value => setField('valid_until', value || null)} />
         </div>
         <section className="portrait-form-sources" aria-label="Основания элемента">
           <h3>Основания</h3>
@@ -127,8 +128,8 @@ export function PortraitForm({ item, onSaved, onCancel }: { item?: Item; onSaved
             {source.kind === 'manual' ? <>
               <label>Текст основания {index + 1}<textarea rows={2} required maxLength={400} value={source.text}
                 onChange={event => setSources(rows => rows.map(row => row.kind === 'manual' && row.key === source.key ? { ...row, text: event.target.value } : row))} /></label>
-              <label>Дата основания {index + 1}<input type="date" value={source.date}
-                onChange={event => setSources(rows => rows.map(row => row.kind === 'manual' && row.key === source.key ? { ...row, date: event.target.value } : row))} /></label>
+              <DateField label={`Дата основания ${index + 1}`} value={source.date}
+                onChange={value => setSources(rows => rows.map(row => row.kind === 'manual' && row.key === source.key ? { ...row, date: value } : row))} />
             </> : source.kind === 'message' ? <p>{source.excerpt}</p> : <SourceValue source={source.source} />}
             <button type="button" className="button compact" onClick={() => setSources(rows => rows.filter(row => row.key !== source.key))}>Убрать основание {index + 1}</button>
           </div>)}

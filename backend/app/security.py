@@ -13,12 +13,15 @@ MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 class LocalRequests:
-    def __init__(self, app, origin: str, book_max_bytes: int = 20 * 1024 * 1024, voice_max_bytes: int = 4 * 1024 * 1024):
+    def __init__(self, app, origin: str, book_max_bytes: int = 20 * 1024 * 1024,
+                 voice_max_bytes: int = 4 * 1024 * 1024, cloud: bool = False, db=None):
         self.app = app
         self.origin = origin
         self.host = urlsplit(origin).netloc
         self.book_body_limit = book_max_bytes + 65536
         self.voice_body_limit = voice_max_bytes
+        self.cloud = cloud
+        self.db = db
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -39,6 +42,10 @@ class LocalRequests:
                 response_headers["X-Correlation-ID"] = str(correlation_id)
                 response_headers["Cache-Control"] = "no-store"
                 response_headers["X-Content-Type-Options"] = "nosniff"
+                response_headers["X-Frame-Options"] = "DENY"
+                response_headers["Referrer-Policy"] = "no-referrer"
+                if self.cloud:
+                    response_headers["Strict-Transport-Security"] = "max-age=31536000"
             await send(message)
 
         async def reject(code):
@@ -52,6 +59,13 @@ class LocalRequests:
         if invalid_origin or (method in MUTATING_METHODS and origins != [self.origin]):
             await reject("invalid_origin")
             return
+
+        if self.cloud:
+            from .cloud_access import authorize
+            code = await authorize(scope, self.db)
+            if code:
+                await reject(code)
+                return
 
         receive_request = receive
         if method in MUTATING_METHODS:

@@ -253,6 +253,7 @@ def test_previous_schema_backup_restores_and_migrates(isolated_source, tmp_path,
             sql.Identifier(clone), sql.Identifier(conninfo_to_dict(source)["dbname"])))
     try:
         with ops.connect_local(clone_dsn) as conn:
+            conn.execute("DROP TABLE cloud_sessions, cloud_login_limits")
             conn.execute("DROP TABLE full_reading_discussion_turns, full_reading_steps, full_reading_sections, "
                          "full_reading_items, full_reading_plans CASCADE")
             conn.execute("DROP FUNCTION full_reading_delete_source(), full_reading_delete_derived(), "

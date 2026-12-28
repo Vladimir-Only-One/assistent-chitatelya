@@ -16,11 +16,17 @@ import type { SourceKind } from './recommendations/types'
 import { IntellectualHistory } from './history/IntellectualHistory'
 import { QualityComparison } from './quality/QualityComparison'
 import { EssayQuality } from './quality/EssayQuality'
+import { CabinetOverview } from './CabinetOverview'
+import { AccessGate } from './AccessGate'
 
-type Tab = 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations' | 'history' | 'quality' | 'essay-quality'
+type Tab = 'overview' | 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations' | 'history' | 'quality' | 'essay-quality'
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('chat')
+  return <AccessGate><CabinetApp /></AccessGate>
+}
+
+function CabinetApp() {
+  const [tab, setTab] = useState<Tab>('overview')
   const [source, setSource] = useState<LibrarySource>()
   const [reflectionId, setReflectionId] = useState<string>()
   const [interviewId, setInterviewId] = useState<string>()
@@ -67,11 +73,38 @@ export function App() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <h1>Ассистент читателя</h1>
+        <div className="brand">
+          <BookMark />
+          <h1>Ассистент читателя</h1>
+        </div>
         <span className="local-label">Локальная проверка</span>
       </header>
-      <main>
+      <main className="cabinet-layout">
+        <aside className="cabinet-sidebar">
+        <nav className="tabs" aria-label="Разделы">
+          <p className="nav-heading">Кабинет</p>
+          <button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>Обзор</button>
+          <p className="nav-heading">Чтение</p>
+          <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
+          <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
+          <button aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Интеллектуальная история</button>
+          <p className="nav-heading">Личный портрет</p>
+          <button aria-pressed={tab === 'interests'} onClick={() => { setRecSource(undefined); setTab('interests') }}>Карта интересов</button>
+          <button aria-pressed={tab === 'portrait'} onClick={() => { setHistoryPortrait(undefined); setRecSource(undefined); setTab('portrait') }}>Мой портрет</button>
+          <button aria-pressed={tab === 'interview'} onClick={() => { setInterviewId(undefined); setInterviewReflectionId(undefined); setTab('interview') }}>Интервью</button>
+          <p className="nav-heading">Исследование</p>
+          <button aria-pressed={tab === 'knowledge'} onClick={() => { setRecSource(undefined); setTab('knowledge') }}>Карта знаний</button>
+          <button aria-pressed={tab === 'connections'} onClick={() => { setRecSource(undefined); setTab('connections') }}>Связи книг</button>
+          <button aria-pressed={tab === 'external'} onClick={() => setTab('external')}>Внешние источники</button>
+          <button aria-pressed={tab === 'recommendations'} onClick={() => setTab('recommendations')}>Рекомендации</button>
+          <p className="nav-heading">Проверки</p>
+          <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
+          <button aria-pressed={tab === 'quality'} onClick={() => setTab('quality')}>Оценка пилота ИИ</button>
+          <button aria-pressed={tab === 'essay-quality'} onClick={() => setTab('essay-quality')}>Оценка эссе</button>
+          <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
+        </nav>
         <section className="system-status" aria-label="Состояние системы" aria-live="polite">
+          <h2>Состояние системы</h2>
           {status === undefined && <span>Проверяем состояние системы…</span>}
           {status === null && <span className="status bad"><i />Сервер недоступен</span>}
           {status && <>
@@ -81,22 +114,13 @@ export function App() {
             <Status ok={status.llm_configured} label="OpenAI" value={status.llm_configured ? 'настроен' : 'не настроен'} />
           </>}
         </section>
-        <nav className="tabs" aria-label="Разделы">
-          <button aria-pressed={tab === 'interests'} onClick={() => { setRecSource(undefined); setTab('interests') }}>Карта интересов</button>
-          <button aria-pressed={tab === 'portrait'} onClick={() => { setHistoryPortrait(undefined); setRecSource(undefined); setTab('portrait') }}>Мой портрет</button>
-          <button aria-pressed={tab === 'interview'} onClick={() => { setInterviewId(undefined); setInterviewReflectionId(undefined); setTab('interview') }}>Интервью</button>
-          <button aria-pressed={tab === 'library'} onClick={() => { setSource(undefined); setTab('library') }}>Библиотека</button>
-          <button aria-pressed={tab === 'reflections'} onClick={() => { setReflectionId(undefined); setTab('reflections') }}>Вопросы и размышления</button>
-          <button aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Интеллектуальная история</button>
-          <button aria-pressed={tab === 'quality'} onClick={() => setTab('quality')}>Оценка пилота ИИ</button>
-          <button aria-pressed={tab === 'essay-quality'} onClick={() => setTab('essay-quality')}>Оценка эссе</button>
-          <button aria-pressed={tab === 'knowledge'} onClick={() => { setRecSource(undefined); setTab('knowledge') }}>Карта знаний</button>
-          <button aria-pressed={tab === 'connections'} onClick={() => { setRecSource(undefined); setTab('connections') }}>Связи книг</button>
-          <button aria-pressed={tab === 'external'} onClick={() => setTab('external')}>Внешние источники</button>
-          <button aria-pressed={tab === 'recommendations'} onClick={() => setTab('recommendations')}>Рекомендации</button>
-          <button aria-pressed={tab === 'chat'} onClick={() => setTab('chat')}>Тестовый диалог</button>
-          <button aria-pressed={tab === 'jobs'} onClick={() => setTab('jobs')}>Фоновые задания</button>
-        </nav>
+        </aside>
+        <div className="cabinet-content">
+        {tab === 'overview' && <CabinetOverview
+          openBook={id => { setSource({ book: id }); setTab('library') }}
+          openLibrary={() => { setSource(undefined); setTab('library') }}
+          openPortrait={() => { setHistoryPortrait(undefined); setRecSource(undefined); setTab('portrait') }}
+          openHistory={() => setTab('history')} />}
         {tab === 'interests' && <Interests initial={recSource?.kind === 'interest' ? recSource.id : undefined} />}
         {tab === 'portrait' && <Portrait initial={historyPortrait ?? (recSource?.kind === 'portrait' ? recSource.id : undefined)} />}
         {tab === 'history' && <IntellectualHistory
@@ -121,9 +145,17 @@ export function App() {
         {tab === 'recommendations' && <Recommendations openSource={openRecommendation} />}
         {tab === 'chat' && <Chat llmConfigured={status?.llm_configured} />}
         {tab === 'jobs' && <Jobs workerAvailable={status?.worker} />}
+        </div>
       </main>
     </div>
   )
+}
+
+function BookMark() {
+  return <svg className="brand-mark" viewBox="0 0 48 40" fill="none" aria-hidden="true">
+    <path d="M24 33C18 27 11 26 4 27V5c8-1 15 1 20 7 5-6 12-8 20-7v22c-7-1-14 0-20 6Z" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round" />
+    <path d="M24 12v21M2 10v22c9-1 16 0 22 5 6-5 13-6 22-5V10" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
 }
 
 function Status({ ok, label, value }: { ok: boolean; label: string; value: string }) {

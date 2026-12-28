@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { DateField } from '../components/DateField'
 import { api, errorText } from '../api'
 import { kindLabels, originLabels, type Item } from '../portrait/types'
 import type { Candidate, Proposal } from './types'
@@ -98,8 +99,8 @@ function CandidateCard({ row, path, onReview }: { row: Candidate; path: string; 
           </select></label>
           <label>Условия<textarea maxLength={500} value={fields.conditions ?? ''} onChange={event => setFields({ ...fields, conditions: event.target.value || null })} /></label>
           <div className="interview-actions">
-            <label>Начало периода<input type="date" value={fields.valid_from ?? ''} onChange={event => setFields({ ...fields, valid_from: event.target.value || null })} /></label>
-            <label>Конец периода<input type="date" value={fields.valid_until ?? ''} onChange={event => setFields({ ...fields, valid_until: event.target.value || null })} /></label>
+            <DateField label="Начало периода" value={fields.valid_from ?? ''} onChange={value => setFields({ ...fields, valid_from: value || null })} />
+            <DateField label="Конец периода" value={fields.valid_until ?? ''} min={fields.valid_from ?? undefined} onChange={value => setFields({ ...fields, valid_until: value || null })} />
           </div>
         </>}
         <div className="interview-actions">

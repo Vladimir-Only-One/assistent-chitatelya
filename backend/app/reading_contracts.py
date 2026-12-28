@@ -6,12 +6,12 @@ from pydantic import AwareDatetime, Field, StringConstraints, model_validator
 from .contracts import RequestBody
 
 Mode = Literal["neutral", "moderate", "deep"]
-Pages = Literal["1-2", "3-4", "5-6"]
+Pages = Literal["1-2", "3-4", "5-6", "6-8"]
 Goal = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500, pattern=r"^[^\x00]*$")]
 Prose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2500, pattern=r"^[^\x00]*$")]
 Quote = Annotated[str, StringConstraints(min_length=1, max_length=240)]
 NoteKind = Literal["meaning", "interpretation", "personal", "alternative", "external", "question"]
-WORD_RANGES = {"1-2": (275, 550), "3-4": (825, 1100), "5-6": (1375, 1650)}
+WORD_RANGES = {"1-2": (275, 550), "3-4": (825, 1100), "5-6": (1375, 1650), "6-8": (1650, 2200)}
 
 
 class ContextChoice(RequestBody):

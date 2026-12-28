@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 
 from . import portrait
 from .local_operations import (OperationError, RESTORE_NAME, checked_path, connect_local, digest,
-                               journal_directory, local_connection, outside_project, path_fingerprint,
+                               journal_directory, local_connection, outside_project, path_fingerprint, restore_admin,
                                verify_backup)
 from .privacy_journal import KINDS, events_since
 
@@ -138,7 +138,7 @@ def expiry_counts(conn, owner):
 
 
 def reconcile(source_dsn, source_storage, binary, backup, target_name, target_storage, owner,
-              apply=False, confirm_target=None):
+              apply=False, confirm_target=None, *, target_admin_dsn=None):
     source_name = local_connection(source_dsn)["dbname"]
     if not RESTORE_NAME.fullmatch(target_name) or target_name == source_name:
         raise OperationError("An isolated reader_restore_ target is required.")
@@ -172,7 +172,7 @@ def reconcile(source_dsn, source_storage, binary, backup, target_name, target_st
             if apply:
                 raise
             return {"status": "manual_review_required", "reason": "Journal unavailable or does not match the backup."}
-        target_dsn = make_conninfo(source_dsn, dbname=target_name)
+        target_dsn = make_conninfo(restore_admin(source_dsn, target_admin_dsn), dbname=target_name)
         with connect_local(target_dsn, connect_timeout=5, row_factory=dict_row) as target:
             guard = target.execute("SELECT * FROM privacy_restore_guard WHERE singleton").fetchone()
             if (not guard or str(guard["token"]) != marker.get("token")

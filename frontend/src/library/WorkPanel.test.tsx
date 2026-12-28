@@ -1,8 +1,24 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkPanel } from './WorkPanel'
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('показывает совпадающую цитату один раз и создаёт отдельную версию', async () => {
+  const run = { id: 'old', version: 1, status: 'ready', phase: 'complete', total: 1, indexed: 1, analyzed: 1,
+    requests: 1, settings: { genre: 'fiction', chunk_size: 800, provider: 'fixture', max_requests: 250 },
+    result: { summary: 'Проверенное содержание', themes: [], connections: [], limitations: [],
+      claims: [{ kind: 'event', text: 'Маяк светит.', quote: 'Маяк светит.', chunk_id: 'chunk' }] } }
+  const fetchMock = vi.fn(async (_url: string, options?: RequestInit) => ({ ok: true, status: 200,
+    json: async () => options?.method === 'POST' ? { ...run, id: 'new', version: 2, status: 'queued' } : [run] }))
+  vi.stubGlobal('fetch', fetchMock)
+  render(<WorkPanel bookId="book" openSource={vi.fn()} />)
+  await screen.findByText('Проверенное содержание')
+  expect(screen.getAllByText('Маяк светит.')).toHaveLength(1)
+  fireEvent.click(screen.getByText('Создать новую версию анализа'))
+  await waitFor(() => expect(fetchMock.mock.calls.some(([, options]) =>
+    options?.method === 'POST' && JSON.parse(options.body as string).new_version === true)).toBe(true))
+})
 
 it('starts analysis, opens a verified quote and searches the source', async () => {
   const chunk = { id: 'chunk', section_id: 'section', position: 0, start_char: 10, end_char: 30,

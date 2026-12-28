@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, dateTime, errorLabels, errorText } from '../api'
+import { api, apiFetch, ApiError, dateTime, errorLabels, errorText } from '../api'
 import { Candidates } from './Candidates'
 import { ConversationTools } from './ConversationTools'
 import { SpeakButton, VoicePanel } from '../voice/VoicePanel'
@@ -65,7 +65,7 @@ export function Interviews({ initialSession, initialReflection }: { initialSessi
   useEffect(() => {
     if (!privateId) return
     function clear() {
-      void fetch(`/api/interviews/${privateId}?private_session=true`, { method: 'DELETE', keepalive: true }).catch(() => undefined)
+      void apiFetch(`/api/interviews/${privateId}?private_session=true`, { method: 'DELETE', keepalive: true }).catch(() => undefined)
     }
     function onPageHide() {
       try { sessionStorage.setItem(privatePageNotice, '1') } catch { /* No private text or identifier is stored. */ }

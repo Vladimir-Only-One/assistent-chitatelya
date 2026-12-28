@@ -70,6 +70,22 @@ def test_analysis_search_reuse_and_versions(client, db):
         assert conn.execute("SELECT count(*) AS n FROM work_chunks").fetchone()["n"] == 0
 
 
+def test_explicit_new_version_preserves_previous_analysis(client, db):
+    path = ready_book(client, db)
+    first = client.post(path + "/work", json={"genre": "fiction"}).json()
+    finish(db)
+    before = client.get(path + "/work").json()[0]
+    second = client.post(path + "/work", json={"genre": "fiction", "new_version": True})
+    assert second.status_code == 202
+    assert second.json()["id"] != first["id"] and second.json()["version"] == 2
+    finish(db)
+    versions = client.get(path + "/work").json()
+    assert versions[1] == before
+    for claim in versions[0]["result"]["claims"]:
+        chunk = client.get(path + f"/work/{versions[0]['id']}/chunks/" + claim["chunk_id"]).json()
+        assert claim["quote"] in chunk["content"]
+
+
 def test_owner_and_vector_compatibility(client, db, stub):
     path = ready_book(client, db)
     run = client.post(path + "/work", json={}).json()["id"]

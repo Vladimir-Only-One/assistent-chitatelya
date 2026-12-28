@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, errorText } from '../api'
+import { api, apiFetch, errorText } from '../api'
 import { type Capture, startCapture } from './capture'
 
 export interface VoiceSettings {
@@ -99,7 +99,7 @@ export function useVoice(session: string, privateSession: boolean, onText: (text
     setPhase('processing'); setError('')
     const params = new URLSearchParams({ session_id: session, private_session: String(privateSession), consent: 'true' })
     try {
-      const response = await fetch('/api/voice/transcribe?' + params, { method: 'POST',
+      const response = await apiFetch('/api/voice/transcribe?' + params, { method: 'POST',
         headers: { 'Content-Type': 'audio/wav' }, body: audio.current, signal: controller.signal, cache: 'no-store' })
       const data = await response.json()
       if (!response.ok) throw new Error(data?.error?.message ?? 'Не удалось распознать запись.')
@@ -123,7 +123,7 @@ export function useVoice(session: string, privateSession: boolean, onText: (text
     const params = new URLSearchParams({ session_id: session, consent: 'true', days: String(retainedDays) })
     setPhase('saving'); setError('')
     try {
-      const response = await fetch('/api/voice/clips?' + params, { method: 'POST',
+      const response = await apiFetch('/api/voice/clips?' + params, { method: 'POST',
         headers: { 'Content-Type': 'audio/wav' }, body: audio.current, cache: 'no-store' })
       if (!response.ok) {
         const data = await response.json()

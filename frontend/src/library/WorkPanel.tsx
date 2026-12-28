@@ -55,15 +55,18 @@ export function WorkPanel({ bookId, openSource }: { bookId: string; openSource: 
     finally { setBusy(false) }
   }
 
-  async function start() {
+  async function start(newVersion = false) {
     revision.current++
-    const next = await api<Run>(`/books/${bookId}/work`, { method: 'POST', body: { genre, chunk_size: size } })
+    const settings = newVersion && run ? run.settings : { genre, chunk_size: size }
+    const next = await api<Run>(`/books/${bookId}/work`, { method: 'POST',
+      body: { genre: settings.genre, chunk_size: settings.chunk_size, new_version: newVersion } })
     setRuns(old => [next, ...old.filter(item => item.id !== next.id)].sort((a, b) => b.version - a.version))
     setSelected(next.id); setResults(undefined)
   }
 
   function showChunk(chunk: Chunk, quote?: string | null) {
     const index = quote ? chunk.content.indexOf(quote) : 0
+    if (index < 0) throw new Error('Цитата отсутствует в сохранённом фрагменте. Откройте новую версию анализа.')
     const prefix = index > 0 ? Array.from(chunk.content.slice(0, index)).length : 0
     openSource(chunk.section_id, chunk.start_char + prefix)
   }
@@ -93,19 +96,23 @@ export function WorkPanel({ bookId, openSource }: { bookId: string; openSource: 
       </select></label>}
       <p role="status">Версия {run.version} · {phases[run.phase]} · {run.status === 'failed' ? 'Ошибка' : run.status === 'ready' ? 'Готово' : 'В обработке'}</p>
       <p>Индексировано {run.indexed} из {run.total}, проанализировано {run.analyzed} из {run.total} · запросов {run.requests}/{run.settings.max_requests}</p>
+      {run.status === 'ready' && <button disabled={busy || runs.some(item => item.status === 'queued' || item.status === 'running')}
+        onClick={() => void action(() => start(true))}>Создать новую версию анализа</button>}
       {run.status === 'failed' && <><p role="alert">Ошибка обработки: {run.error_code}</p>
         <button disabled={busy} onClick={() => { setGenre(run.settings.genre); setSize(run.settings.chunk_size as 800 | 1400)
           void action(async () => {
             revision.current++
             const next = await api<Run>(`/books/${bookId}/work`, { method: 'POST', body: { genre: run.settings.genre, chunk_size: run.settings.chunk_size } })
-            setRuns(old => old.map(item => item.id === next.id ? next : item))
+            setRuns(old => [next, ...old.filter(item => item.id !== next.id)].sort((a, b) => b.version - a.version))
+            setSelected(next.id)
           })
         }}>Повторить анализ</button></>}
       {run.status === 'ready' && run.result && <>
         <h5>Содержание</h5><p>{run.result.summary}</p>
         <h5>Темы</h5><ul>{run.result.themes.map((theme, index) => <li key={index}>{theme}</li>)}</ul>
         <h5>Утверждения и источники</h5><ul>{run.result.claims.map((claim, index) => <li key={index}>
-          {kinds[claim.kind] ?? claim.kind} · {claim.text} {claim.quote && <q>{claim.quote}</q>}{' '}
+          {kinds[claim.kind] ?? claim.kind} · {claim.quote && claim.text.trim() === claim.quote.trim()
+            ? <q>{claim.quote}</q> : <>{claim.text} {claim.quote && <q>{claim.quote}</q>}</>}{' '}
           <button disabled={busy} onClick={() => openClaim(claim.chunk_id, claim.quote)}>Открыть источник</button>
         </li>)}</ul>
         {run.result.connections.map((link, index) => <p key={index}>{link.text} {link.chunk_ids.map((id, i) =>
@@ -120,7 +127,7 @@ export function WorkPanel({ bookId, openSource }: { bookId: string; openSource: 
         </form>
         {results && (results.length ? <ol>{results.map(item => <li key={item.id}>
           {item.heading || (item.page_number ? `Страница ${item.page_number}` : `Фрагмент ${item.position + 1}`)} · сходство {item.score?.toFixed(3)}
-          <p>{item.content.slice(0, 300)}</p><button onClick={() => showChunk(item)}>Открыть источник</button>
+          <p>{item.content}</p><button onClick={() => showChunk(item)}>Открыть источник</button>
         </li>)}</ol> : <p>Фрагментов не найдено.</p>)}
       </>}
     </>}

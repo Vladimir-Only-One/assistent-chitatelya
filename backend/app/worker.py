@@ -65,6 +65,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = Settings()
     db = Database(settings, runtime=True)
+    if settings.access_mode == "cloud":
+        from .cloud_storage import check
+        check(settings, db)
     worker_id = uuid4()
     LOGGER.info("worker_started")
     try:

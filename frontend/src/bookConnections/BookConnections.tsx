@@ -161,7 +161,9 @@ function ConnectionForm({ books, initial, busy, save, cancel }: {
       </label>
     })}
     {notice && <p role="alert">{notice}</p>}
-    <button disabled={busy}>Сохранить черновик</button> <button type="button" onClick={cancel}>Отмена</button>
+    <div className="connections-actions">
+      <button disabled={busy}>Сохранить черновик</button> <button type="button" onClick={cancel}>Отмена</button>
+    </div>
   </form>
 }
 

@@ -1,5 +1,18 @@
 .portrait-workspace { grid-template-columns: minmax(205px, 310px) minmax(0, 1fr); }
 .portrait-list { gap: 10px; }
+.portrait-list-actions, .portrait-list-filters { display: grid; gap: 10px; min-width: 0; align-content: start; }
+.portrait-list-actions .panel-heading { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.portrait-list-actions button { width: 100%; }
+.portrait-workspace.is-unselected { grid-template-rows: auto auto; row-gap: 0; align-items: stretch; }
+.portrait-workspace.is-unselected .portrait-list {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+.portrait-workspace.is-unselected .portrait-list-filters { padding-top: 12px; }
+.portrait-workspace.is-unselected .portrait-main { grid-column: 2; grid-row: 1; align-self: stretch; }
+.portrait-workspace.is-unselected .portrait-main > .panel.empty { min-height: 0; height: 100%; }
 .portrait-panel h3 { margin: 0; font-size: 1rem; }
 .portrait-list label:not(.checkbox), .portrait-panel label { display: grid; gap: 4px; font-size: .92rem; font-weight: 600; }
 .portrait-workspace input:not([type='checkbox']), .portrait-workspace select {
@@ -26,6 +39,10 @@
 
 @media (max-width: 650px) {
   .portrait-workspace { grid-template-columns: minmax(0, 1fr); }
+  .portrait-workspace.is-unselected { row-gap: 18px; }
+  .portrait-workspace.is-unselected .portrait-list { grid-row: 1; grid-template-rows: auto auto; }
+  .portrait-workspace.is-unselected .portrait-main { grid-column: 1; grid-row: 2; }
+  .portrait-workspace.is-unselected .portrait-main > .panel.empty { min-height: 165px; }
   .portrait-results { max-height: 13rem; }
 }
 

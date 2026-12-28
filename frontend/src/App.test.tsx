@@ -13,7 +13,8 @@ function json(value: unknown, status = 200) {
 }
 
 function mockServer(handler: (path: string, method: string, body: Record<string, unknown> | null) => Promise<Response> | Response) {
-  const mocked = vi.fn(async (path: string, init?: RequestInit) => handler(
+  const mocked = vi.fn(async (path: string, init?: RequestInit) => path === '/api/auth/session'
+    ? json({ mode: 'local', authenticated: true, csrf: null }) : path === '/api/books' ? json([]) : handler(
     path, init?.method ?? 'GET', init?.body ? JSON.parse(String(init.body)) : null,
   ))
   vi.stubGlobal('fetch', mocked)
@@ -28,7 +29,7 @@ describe('Локальный интерфейс', () => {
       ? json({ ...readiness, ready: false, database: false, schema: false, llm_configured: false }, 503)
       : json({ error: { message: 'База недоступна' } }, 503))
     render(<App />)
-    const system = screen.getByRole('region', { name: 'Состояние системы' })
+    const system = await screen.findByRole('region', { name: 'Состояние системы' })
     await waitFor(() => expect(system.textContent).toContain('База данных недоступна'))
     expect(system.textContent).toContain('Обработчик недоступен')
     expect(system.textContent).toContain('OpenAI не настроен')
@@ -51,6 +52,7 @@ describe('Локальный интерфейс', () => {
       return json(history)
     })
     render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Тестовый диалог' }))
     const field = await screen.findByLabelText('Тестовое сообщение')
     fireEvent.change(field, { target: { value: 'Синтетический вопрос' } })
     fireEvent.click(screen.getByRole('button', { name: 'Отправить в OpenAI' }))
@@ -87,7 +89,7 @@ describe('Локальный интерфейс', () => {
       return json(rows)
     })
     render(<App />)
-    fireEvent.click(screen.getByRole('button', { name: 'Фоновые задания' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Фоновые задания' }))
     const retry = await screen.findByRole('button', { name: 'Повторить задание' })
     expect(screen.getByText(/Запланированная ошибка/)).toBeTruthy()
     fireEvent.click(retry)

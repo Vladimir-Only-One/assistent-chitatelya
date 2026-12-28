@@ -12,29 +12,16 @@ from .errors import Problem
 from .work_adapters import adapters
 
 MAX_CHUNKS = 100
-ALGORITHM = "paragraph-v1"
+ALGORITHM = "paragraph-sentence-v2"
 PROMPT = "work-v1"
 
 
 def split_text(text, size, overlap):
-    start = 0
-    while start < len(text):
-        end = min(start + size, len(text))
-        if end < len(text):
-            floor = start + size // 2
-            boundary = text.rfind("\n\n", floor, end)
-            if boundary < floor:
-                boundary = text.rfind("\n", floor, end)
-            if boundary < floor:
-                boundary = text.rfind(" ", floor, end)
-            if boundary >= floor:
-                end = boundary + 1
-        if text[start:end].strip():
-            yield start, end, text[start:end]
-        if end == len(text):
-            break
-        start = max(start + 1, end - overlap)
-
+    from .text_segmentation import BoundaryError, split_text as segment_text
+    try:
+        yield from segment_text(text, size, overlap)
+    except BoundaryError:
+        raise Problem("text_boundary") from None
 
 def sections(conn, owner, book):
     return conn.execute("""SELECT id,position,heading,page_number,content FROM book_sections
@@ -53,7 +40,7 @@ def text_hash(rows):
 def configuration(settings, fields):
     return dict(genre=fields.genre, chunk_size=fields.chunk_size, overlap=fields.chunk_size // 8,
                 algorithm=ALGORITHM, prompt=PROMPT, language="ru", provider=settings.work_provider,
-                analysis_model=settings.work_analysis_model if settings.work_provider == "openai" else "fixture-analysis-v1",
+                analysis_model=settings.work_analysis_model if settings.work_provider == "openai" else "fixture-analysis-v2",
                 embedding_model=settings.work_embedding_model if settings.work_provider == "openai" else "fixture-concepts-v1",
                 dimensions=settings.work_embedding_dimensions, max_requests=settings.work_max_requests)
 
@@ -97,11 +84,13 @@ def start(db, owner, book, fields):
                                  AND status IN ('queued','running')""", (owner, book)).fetchone()
         old = conn.execute("""SELECT * FROM work_runs WHERE owner_id=%s AND book_id=%s AND text_hash=%s
                               AND config_hash=%s ORDER BY version DESC LIMIT 1""", (owner, book, digest, fingerprint)).fetchone()
-        if old and old["status"] in ("ready", "queued", "running"):
+        if old and old["status"] in ("queued", "running"):
+            return summary(conn, old)
+        if old and old["status"] == "ready" and not fields.new_version:
             return summary(conn, old)
         if active:
             raise Problem("conflict")
-        if old:
+        if old and old["status"] == "failed" and not fields.new_version:
             if old["requests"] >= config["max_requests"]:
                 raise Problem("work_limit")
             run = old["id"]

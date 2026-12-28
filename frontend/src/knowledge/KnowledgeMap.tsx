@@ -70,13 +70,13 @@ export function KnowledgeMap({ openSource, initial }: { openSource: (source: Kno
   return <section className="knowledge">
     <h2>Карта знаний</h2>
     <p>Понятия, вопросы и связи проверяются вручную. Черновики требуют подтверждения и доступного источника.</p>
-    <div className="knowledge-tabs">
-      <button aria-pressed={group === 'nodes'} onClick={() => choose('nodes')}>Понятия и вопросы</button>
-      <button aria-pressed={group === 'edges'} onClick={() => choose('edges')}>Связи</button>
-    </div>
     {error && <p role="alert">{error}</p>}
     <div className="knowledge-layout">
       <aside>
+        <div className="knowledge-tabs">
+          <button aria-pressed={group === 'nodes'} onClick={() => choose('nodes')}>Понятия и вопросы</button>
+          <button aria-pressed={group === 'edges'} onClick={() => choose('edges')}>Связи</button>
+        </div>
         <div className="knowledge-form">
           <label>Поиск<input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} /></label>
           <label>Тип<select value={kind} onChange={e => setKind(e.target.value)}><option value="">Все типы</option>
@@ -190,7 +190,9 @@ function ItemForm({ group, item, nodes, busy, save, cancel, initialFrom }: {
         {Object.entries(edgeLabels).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
       <label>Пояснение<textarea required maxLength={2000} value={explanation} onChange={e => setExplanation(e.target.value)} /></label>
     </>}
-    <button disabled={busy}>Сохранить черновик</button><button type="button" onClick={cancel}>Отмена</button>
+    <div className="knowledge-actions">
+      <button disabled={busy}>Сохранить черновик</button><button type="button" onClick={cancel}>Отмена</button>
+    </div>
   </form>
 }
 

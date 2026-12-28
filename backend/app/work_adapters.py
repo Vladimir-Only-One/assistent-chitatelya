@@ -11,6 +11,7 @@ from .errors import Problem
 from .llm import OpenAIResponses
 from .ai_usage import metered_call
 from .work_contracts import ChunkAnalysis, WorkModel
+from .text_segmentation import sentence_excerpt
 
 CONCEPTS = (
     ("маяк", "lighthouse", "beacon"), ("свет", "фонарь", "light", "lantern"),
@@ -54,7 +55,7 @@ class FixtureEmbeddings:
 class FixtureAnalyzer:
     def analyze(self, chunk, previous, genre):
         content = chunk["content"].strip()
-        quote = re.split(r"(?<=[.!?])\s+", content, maxsplit=1)[0][:240]
+        quote = sentence_excerpt(content)
         words = re.findall(r"[^\W\d_]+", content.casefold())
         concepts = list(dict.fromkeys(ALIASES[word] for word in words if word in ALIASES))
         names = [CONCEPTS[int(index)][0] for index in concepts[:3]]
@@ -69,8 +70,8 @@ class FixtureAnalyzer:
         else:
             kind = "thesis"
         context = " Тема встречалась ранее." if any(name in " ".join(previous) for name in names) else ""
-        russian_quote = bool(re.search(r"[а-яё]", quote.casefold()))
-        summary = description + "." + (" " + quote if russian_quote else "") + context
+        russian_quote = bool(quote and re.search(r"[а-яё]", quote.casefold()))
+        summary = description + "." + context
         return ChunkAnalysis.model_validate({
             "summary": summary,
             "claims": [{"kind": kind, "text": quote if russian_quote else description + ".", "chunk_id": chunk["id"], "quote": quote}],
@@ -88,8 +89,13 @@ class FixtureAnalyzer:
                     mentions.setdefault(name, []).append(row["id"])
         connections = [{"text": f"В обоих фрагментах упоминается «{name}».", "chunk_ids": ids[:2]}
                        for name, ids in mentions.items() if len(ids) >= 2][:8]
+        summary = "Последовательность фрагментов."
+        for topic in topics:
+            if len(summary) + len(topic) + 1 > 700:
+                break
+            summary += " " + topic
         return WorkModel.model_validate({
-            "summary": "Последовательность фрагментов. " + " ".join(topics)[:620],
+            "summary": summary,
             "themes": list(mentions)[:12],
             "claims": claims, "connections": connections,
             "limitations": ["Локальная тестовая модель ограничена словарём и первыми 20 утверждениями."],

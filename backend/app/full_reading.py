@@ -1,13 +1,14 @@
 """Book-wide, checkpointed reading. No network is used by the local preview or fixture."""
 import hashlib
 import json
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
-from pydantic import Field, StringConstraints, field_validator
+from pydantic import Field, StringConstraints, ValidationError, field_validator
 from psycopg.types.json import Jsonb
 
 from . import books, jobs, portrait, reading, real_reading_privacy as privacy, work_analysis as work
@@ -16,17 +17,23 @@ from .contracts import RequestBody
 from .db import consume_request, lock_owner
 from .errors import Problem
 from .reading_contracts import EssayDraft, Pages
-from .reading_verify import SourceVerifier, word_count
+from .reading_verify import SourceValidationError, SourceVerifier, word_count
 from .work_contracts import Genre
 
 MODEL = "gpt-6-luna"
-VERSION = "full-reading-1"
+VERSION = "full-reading-9"
 CHARS = 2500
 MAX_PARTS = 600
 INPUT = 16000
-OUTPUT = {"part": 1024, "merge": 1024, "essay": 4096, "discussion": 1024}
+BUDGET_USD = Decimal("5.00")
+OUTPUT = {"part": 50000, "merge": 50000, "essay": 50000, "discussion": 1024}
 STYLE = Literal["first_person", "literary"]
 Hash = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+
+
+class ChapterRange(RequestBody):
+    start_id: UUID
+    end_id: UUID
 
 
 class PlanRequest(RequestBody):
@@ -37,6 +44,7 @@ class PlanRequest(RequestBody):
     items: list[privacy.Item] | None = Field(default=None, max_length=6)
     source_essay_id: UUID | None = None
     discussion_id: UUID | None = None
+    chapter_range: ChapterRange | None = None
 
 
 class Launch(RequestBody):
@@ -44,6 +52,10 @@ class Launch(RequestBody):
     request_key: UUID
     confirmed: Literal[True]
     execution: Literal["fixture", "live"] = "fixture"
+
+
+class FinalRequest(RequestBody):
+    pages: Pages | None = None
 
 
 class Claim(RequestBody):
@@ -72,6 +84,31 @@ class Brief(RequestBody):
         return value
 
 
+class InvalidReadingOutput(Problem):
+    """Only fixed reason codes are persisted. Model text is never included."""
+    def __init__(self, reason, code="reading_invalid"):
+        super().__init__(code, validation_reason=reason)
+
+
+def validate_brief(output, kind, inp, chunks):
+    try:
+        brief = Brief.model_validate(output)
+    except ValidationError:
+        raise InvalidReadingOutput("schema") from None
+    texts = {str(c["id"]): c["content"] for c in chunks}
+    pairs = ({(inp["source"]["id"], q) for q in inp.get("quote_options", [])}
+             if kind == "part" else
+             {(c["chunk_id"], c["quote"]) for child in inp["children"] for c in child["claims"]})
+    allowed = {i for i, _ in pairs}
+    for claim in brief.claims:
+        chunk_id = str(claim.chunk_id)
+        if chunk_id not in allowed or chunk_id not in texts:
+            raise InvalidReadingOutput("source_id")
+        if (chunk_id, claim.quote) not in pairs or claim.quote not in texts[chunk_id]:
+            raise InvalidReadingOutput("quote")
+    return brief
+
+
 def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
@@ -80,11 +117,28 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def source_plan(conn, owner, book):
+def chapters(conn, owner, book):
+    books.book_row(conn, owner, book)
+    return conn.execute("""SELECT id,position,heading FROM book_sections
+        WHERE owner_id=%s AND book_id=%s ORDER BY position""", (owner, book)).fetchall()
+
+
+def source_plan(conn, owner, book, chapter_range=None):
     row = books.book_row(conn, owner, book)
     if row["status"] != "ready":
         raise Problem("book_not_ready")
-    sections = work.sections(conn, owner, book)
+    if chapter_range:
+        catalog = chapters(conn, owner, book)
+        positions = {str(s["id"]): s["position"] for s in catalog}
+        start, end = positions.get(str(chapter_range["start_id"])), positions.get(str(chapter_range["end_id"]))
+        if start is None or end is None or start > end:
+            raise Problem("invalid_request")
+        # Fetch content only for the selected inclusive range.
+        sections = conn.execute("""SELECT id,position,heading,page_number,content FROM book_sections
+            WHERE owner_id=%s AND book_id=%s AND position BETWEEN %s AND %s ORDER BY position""",
+            (owner, book, start, end)).fetchall()
+    else:
+        sections = work.sections(conn, owner, book)
     parts = []
     for section in sections:
         for start, end, content in work.split_text(section["content"], CHARS, 0):
@@ -145,7 +199,12 @@ def candidates(conn, owner, goal, sections):
 
 
 def plan_data(conn, owner, book, fields):
-    row, sections, parts = source_plan(conn, owner, book)
+    selection = fields.chapter_range.model_dump(mode="json") if fields.chapter_range else None
+    row, sections, parts = source_plan(conn, owner, book, selection)
+    scope = ({"start_id": str(sections[0]["id"]), "end_id": str(sections[-1]["id"]),
+              "start_position": sections[0]["position"], "end_position": sections[-1]["position"],
+              "start_heading": sections[0]["heading"], "end_heading": sections[-1]["heading"]}
+             if selection else None)
     suggested, excluded = candidates(conn, owner, fields.goal, sections)
     if fields.items is None:
         selected = suggested[:6]
@@ -172,19 +231,22 @@ def plan_data(conn, owner, book, fields):
     reserve = sum((cost(INPUT, OUTPUT[s["kind"]], 0, rates) for s in steps), Decimal(0))
     data = {"version": VERSION, "book": str(book), "book_version": row["version"],
             "book_sha256": row["sha256"], "text_hash": work.text_hash(sections), "parts": parts,
-            "steps": steps, "context": selected, "goal": fields.goal, "style": fields.style,
+            "steps": steps, "planned_requests": len(steps), "reused_steps": 0, "chapter_range": scope,
+            "context": selected, "goal": fields.goal, "style": fields.style,
             "pages": fields.pages, "genre": fields.genre, "source_essay_id": str(fields.source_essay_id) if fields.source_essay_id else None,
             "discussion_id": str(fields.discussion_id) if fields.discussion_id else None,
             "model": MODEL, "input_limit": INPUT, "output_limits": OUTPUT, "price_version": price_version,
             "price_fingerprint": digest({k: str(v) for k, v in rates.items()}),
-            "reserve_usd": str(reserve), "categories": ["весь текст книги по частям", "выбранные высказывания",
+            "reserve_usd": str(reserve), "budget_usd": str(BUDGET_USD), "categories": ["текст выбранных глав по частям" if scope else "весь текст книги по частям", "выбранные высказывания",
                                                        "промежуточные выводы", "цель чтения"], "exclusions": excluded}
     data["blockers"] = preflight(data, sections)
+    if reserve > BUDGET_USD:
+        data["blockers"].append("Расчётный резерв превышает бюджет 5,00 USD.")
     return data, suggested
 
 
 def preflight(data, sections):
-    """Check known source sizes and conservative bounds for generated intermediates."""
+    """Check known parts and representative intermediates; enforce exact bounds at dispatch."""
     from . import ai_usage
     from .full_reading_transport import request
     texts = {str(s["id"]): s["content"] for s in sections}
@@ -202,10 +264,19 @@ def preflight(data, sections):
         blockers.append("Промежуточное объединение может превысить предел входа.")
     context = [{k: item[k] for k in ("id", "version", "text", "kind", "origin", "confirmation")}
                for item in data["context"]]
-    essay = {"step": 9999, "kind": "essay", "genre": data["genre"], "children": [sample],
-             "sources": [{"id": str(UUID(int=i + 1)), "text": "я" * 100} for i in range(6)],
-             "sample_summaries": ["я" * 280] * 6, "context": context,
+    representative = {"summary": "я" * 100, "claims": [{"chunk_id": str(UUID(int=1)),
+                      "quote": "я" * 60, "text": "я" * 80} for _ in range(2)]}
+    essay = {"step": 9999, "kind": "essay", "genre": data["genre"], "children": [representative],
+             "sources": [{"id": str(UUID(int=i + 1)), "text": "я" * 80} for i in range(8)],
+             "sample_summaries": ["я" * 100] * 6, "context": context,
              "goal": data["goal"], "style": data["style"], "pages": data["pages"]}
+    if data.get("chapter_range"):
+        essay.pop("children")
+        # Check the mandatory root evidence. Optional samples are packed at dispatch.
+        essay.update(book_summary="я" * 280,
+                     root_claims=[{"chunk_id": str(UUID(int=i + 1)), "text": "я" * 140} for i in range(2)],
+                     sources=[{"id": str(UUID(int=i + 1)), "text": "я" * 100} for i in range(2)],
+                     sample_summaries=[])
     if size("essay", essay) > INPUT:
         blockers.append("Выбранный контекст может превысить предел эссе. Сократите выбор.")
     return blockers
@@ -236,6 +307,106 @@ def prepare(db, owner, book, fields):
                 "external_enabled": False, "state": "prepared"}
 
 
+def reuse_source(conn, owner, book, source_id, seen=None):
+    """Only a complete, verified analysis from a failed final step may be reused."""
+    source = plan_row(conn, owner, source_id)
+    data = source["snapshot"]
+    version = data["version"]
+    seen = set() if seen is None else seen
+    if str(source_id) in seen or len(seen) >= 8:
+        raise Problem("privacy_stale")
+    seen.add(str(source_id))
+    if (source["book_id"] != book or source["state"] != "failed" or not source["run_id"]
+            or version not in ("full-reading-4", "full-reading-5", "full-reading-6", "full-reading-7", "full-reading-8", "full-reading-9")
+            or digest(data) != source["digest"] or data["steps"] != graph(data["parts"])):
+        raise Problem("privacy_stale")
+    if source["reuse_plan_id"]:
+        # A reused analysis must retain its verified chain to the original analysis.
+        if str(source["reuse_plan_id"]) != data.get("reuse", {}).get("plan_id"):
+            raise Problem("privacy_stale")
+        parent, _, _, parent_reuse = reuse_source(conn, owner, book, source["reuse_plan_id"], seen)
+        if (parent_reuse != data["reuse"] or parent["snapshot"]["parts"] != data["parts"]
+                or parent["snapshot"]["steps"] != data["steps"]
+                or parent["snapshot"].get("chapter_range") != data.get("chapter_range")):
+            raise Problem("privacy_stale")
+    elif data.get("reuse"):
+        raise Problem("privacy_stale")
+    if source["execution"] == "live":
+        usage = conn.execute("""SELECT count(*) AS n,bool_and(status='succeeded') AS ok
+            FROM ai_usage WHERE scope_digest=%s AND scope_book_id=%s AND scope_step=%s
+            AND status<>'cancelled'""", (source["digest"], book, len(data["steps"]) - 1)).fetchone()
+        if usage["n"] != 1 or not usage["ok"]:
+            raise Problem("privacy_stale")
+    steps = conn.execute("""SELECT position,state,result FROM full_reading_steps
+        WHERE owner_id=%s AND plan_id=%s ORDER BY position""", (owner, source_id)).fetchall()
+    if (len(steps) != len(data["steps"]) or not steps or data["steps"][-1]["kind"] != "essay"
+            or any(s["position"] != i for i, s in enumerate(steps))
+            or any(s["state"] != "done" or not s["result"] for s in steps[:-1])
+            or steps[-1]["state"] != "pending"
+            or (steps[-1]["result"] or {}).get("validation_error") not in
+               {"legacy_rejected", "source_id", "quote", "provenance", "portrait_link", "portrait_version",
+                "paragraph", "length", "quote_limit", "source_required", "personal_note", "schema"}):
+        raise Problem("privacy_stale")
+    chunks = work.chunk_rows(conn, work.run_row(conn, owner, book, source["run_id"]))
+    if len(chunks) != len(data["parts"]):
+        raise Problem("privacy_stale")
+    for i, (chunk, part) in enumerate(zip(chunks, data["parts"])):
+        if (chunk["position"] != i or str(chunk["section_id"]) != part["section"]
+                or chunk["start_char"] != part["start"] or chunk["end_char"] != part["end"]
+                or hashlib.sha256(chunk["content"].encode()).hexdigest() != part["sha256"]):
+            raise Problem("privacy_stale")
+    for i, spec in enumerate(data["steps"][:-1]):
+        inp = step_input(i, spec, steps, chunks, data)
+        validate_brief(steps[i]["result"], spec["kind"], inp, chunks)
+    fingerprint = digest({"steps": steps, "chunks": [str(c["id"]) for c in chunks]})
+    return source, steps, chunks, {"plan_id": str(source_id), "digest": source["digest"],
+                                 "results_hash": fingerprint, "steps": len(steps) - 1}
+
+
+def prepare_final(db, owner, book, source_id, pages=None):
+    from . import ai_usage
+    from .full_reading_transport import request
+    with db.connect() as conn:
+        lock_owner(conn, owner)
+        source, steps, chunks, reuse = reuse_source(conn, owner, book, source_id)
+        data = dict(source["snapshot"])
+        data.pop("plan_id", None)
+        if pages is not None:
+            data["pages"] = pages
+        price_version, cap, rates = load_price(MODEL, "responses")
+        if cap < INPUT:
+            raise Problem("ai_policy")
+        inp = step_input(len(steps) - 1, data["steps"][-1], steps, chunks, data)
+        if len(ai_usage.canonical("full_reading", MODEL, request("essay", inp), OUTPUT["essay"])) + 4096 > INPUT:
+            raise Problem("ai_budget")
+        plan = uuid4()
+        data.update(version=VERSION, plan_id=str(plan), model=MODEL, input_limit=INPUT, output_limits=OUTPUT,
+                    price_version=price_version, price_fingerprint=digest({k: str(v) for k, v in rates.items()}),
+                    reserve_usd=str(cost(INPUT, OUTPUT["essay"], 0, rates)), budget_usd=str(BUDGET_USD), reuse=reuse,
+                    planned_requests=1, reused_steps=len(steps) - 1, blockers=[],
+                    categories=["сохранённые промежуточные выводы и цитаты", "выбранные высказывания", "цель чтения"])
+        stamp = digest(data)
+        conn.execute("""INSERT INTO full_reading_plans(id,owner_id,book_id,digest,snapshot,expires_at,state,reuse_plan_id)
+            VALUES (%s,%s,%s,%s,%s,clock_timestamp()+interval '30 minutes','prepared',%s)""",
+            (plan, owner, book, stamp, Jsonb(data), source_id))
+        for item in data["context"]:
+            conn.execute("INSERT INTO full_reading_items VALUES (%s,%s,%s)", (owner, plan, UUID(item["id"])))
+        for section in dict.fromkeys(p["section"] for p in data["parts"]):
+            conn.execute("INSERT INTO full_reading_sections VALUES (%s,%s,%s,%s)", (owner, plan, book, UUID(section)))
+        row = plan_row(conn, owner, plan)
+        validate(conn, row)
+        return {"id": plan, "digest": stamp, "snapshot": data, "external_enabled": False, "state": "prepared"}
+
+
+def remap_chunks(value, mapping):
+    if isinstance(value, list):
+        return [remap_chunks(v, mapping) for v in value]
+    if isinstance(value, dict):
+        return {k: mapping.get(v, v) if k == "chunk_id" and isinstance(v, str) else remap_chunks(v, mapping)
+                for k, v in value.items()}
+    return value
+
+
 def plan_row(conn, owner, plan, locked=False):
     row = conn.execute("SELECT *,expires_at>clock_timestamp() AS fresh FROM full_reading_plans "
                        "WHERE owner_id=%s AND id=%s" + (" FOR UPDATE" if locked else ""), (owner, plan)).fetchone()
@@ -249,14 +420,29 @@ def validate(conn, row, *, expiry=True):
     if digest(data) != row["digest"] or expiry and not row["fresh"]:
         raise Problem("privacy_stale")
     if (data["version"] != VERSION or data["model"] != MODEL or data["input_limit"] != INPUT
-            or data["output_limits"] != OUTPUT):
+            or data["output_limits"] != OUTPUT or data.get("budget_usd") != str(BUDGET_USD)):
         raise Problem("privacy_stale")
     price_version, _, rates = load_price(MODEL, "responses")
     if price_version != data["price_version"] or digest({k: str(v) for k, v in rates.items()}) != data["price_fingerprint"]:
         raise Problem("privacy_stale")
-    book, sections, parts = source_plan(conn, row["owner_id"], row["book_id"])
+    scope = data.get("chapter_range")
+    book, sections, parts = source_plan(conn, row["owner_id"], row["book_id"], scope)
+    if scope and (not sections or str(sections[0]["id"]) != scope["start_id"]
+                  or str(sections[-1]["id"]) != scope["end_id"]
+                  or sections[0]["position"] != scope["start_position"] or sections[-1]["position"] != scope["end_position"]
+                  or sections[0]["heading"] != scope["start_heading"] or sections[-1]["heading"] != scope["end_heading"]):
+        raise Problem("privacy_stale")
     if (book["version"] != data["book_version"] or book["sha256"] != data["book_sha256"]
             or work.text_hash(sections) != data["text_hash"] or parts != data["parts"]):
+        raise Problem("privacy_stale")
+    if data.get("reuse"):
+        if str(row["reuse_plan_id"]) != data["reuse"]["plan_id"]:
+            raise Problem("privacy_stale")
+        source, _, _, reuse = reuse_source(conn, row["owner_id"], row["book_id"], row["reuse_plan_id"])
+        if (reuse != data["reuse"] or source["snapshot"]["steps"] != data["steps"]
+                or source["snapshot"]["parts"] != data["parts"] or data["planned_requests"] != 1):
+            raise Problem("privacy_stale")
+    elif row["reuse_plan_id"] is not None:
         raise Problem("privacy_stale")
     for item in data["context"]:
         current = portrait.get_item(conn, row["owner_id"], UUID(item["id"]))
@@ -277,7 +463,7 @@ def detail(db, owner, plan):
         counts = conn.execute("""SELECT count(*) FILTER (WHERE state='done') AS done,
             count(*) FILTER (WHERE state IN ('sending','unknown')) AS uncertain
             FROM full_reading_steps WHERE owner_id=%s AND plan_id=%s""", (owner, plan)).fetchone()
-        progress = conn.execute("""SELECT position,state FROM full_reading_steps
+        progress = conn.execute("""SELECT position,state,result->>'validation_error' AS validation_error FROM full_reading_steps
             WHERE owner_id=%s AND plan_id=%s ORDER BY position""", (owner, plan)).fetchall()
         failure = conn.execute("SELECT error_code FROM reading_essays WHERE owner_id=%s AND id=%s",
                                (owner, row["essay_id"])).fetchone() if row["essay_id"] else None
@@ -333,13 +519,14 @@ def live_approval(settings, row):
         if (approval.plan_digest != row["digest"] or approval.owner != row["owner_id"]
                 or approval.model != row["snapshot"]["model"] or approval.expires_at.tzinfo is None
                 or approval.expires_at <= datetime.now(timezone.utc)
+                or approval.budget_usd > BUDGET_USD
                 or approval.budget_usd < Decimal(row["snapshot"]["reserve_usd"])):
             raise ValueError()
         policy, _ = load_policy(settings)
         if (not policy.pilot_id.startswith("full-reading-") or policy.budget_usd > approval.budget_usd
                 or policy.budget_usd < Decimal(row["snapshot"]["reserve_usd"])):
             raise ValueError()
-        if policy.max_requests < len(row["snapshot"]["steps"]):
+        if policy.max_requests < row["snapshot"].get("planned_requests", len(row["snapshot"]["steps"])):
             raise ValueError()
         if not any(p.operation == "full_reading" and p.model == MODEL and row["digest"] in p.payload_hashes
                    and p.max_input_tokens >= INPUT and p.max_output_tokens >= max(OUTPUT.values())
@@ -372,10 +559,15 @@ def launch(db, owner, plan, fields):
         if conn.execute("SELECT 1 FROM reading_essays WHERE owner_id=%s AND request_key=%s",
                         (owner, fields.request_key)).fetchone():
             raise Problem("request_key_conflict")
+        reused_steps, reused_chunks = [], []
+        if row["reuse_plan_id"]:
+            _, reused_steps, reused_chunks, _ = reuse_source(conn, owner, row["book_id"], row["reuse_plan_id"])
         run, essay = uuid4(), uuid4()
+        mapping = {str(c["id"]): str(uuid5(run, str(i))) for i, c in enumerate(reused_chunks)}
         version = conn.execute("SELECT coalesce(max(version),0)+1 AS n FROM work_runs WHERE owner_id=%s AND book_id=%s",
                                (owner, row["book_id"])).fetchone()["n"]
         config = {"provider": "fixture", "genre": data["genre"], "chunk_size": CHARS, "overlap": 0,
+                  "chapter_range": data.get("chapter_range"),
                   "algorithm": VERSION, "prompt": VERSION, "language": "ru",
                   "analysis_model": MODEL if fields.execution == "live" else "fixture-full-reading-v1",
                   "analysis_provider": "openai" if fields.execution == "live" else "fixture",
@@ -391,6 +583,16 @@ def launch(db, owner, plan, fields):
                 start_char,end_char,content) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                 (uuid5(run, str(i)), owner, row["book_id"], run, UUID(part["section"]), i,
                  part["start"], part["end"], content))
+            if reused_chunks:
+                old = reused_chunks[i]
+                conn.execute("UPDATE work_chunks SET embedding=%s,analysis=%s WHERE owner_id=%s AND id=%s",
+                             (old["embedding"],
+                              Jsonb(remap_chunks(old["analysis"], mapping)) if old["analysis"] is not None else None,
+                              owner, uuid5(run, str(i))))
+                if work.vector_column(conn):
+                    conn.execute("""UPDATE work_chunks target SET embedding_vector=source.embedding_vector
+                        FROM work_chunks source WHERE target.owner_id=%s AND target.id=%s
+                        AND source.owner_id=%s AND source.id=%s""", (owner, uuid5(run, str(i)), owner, old["id"]))
         job = conn.execute("""INSERT INTO jobs(owner_id,request_key,type,params,max_attempts)
             VALUES (%s,%s,'essay',%s,%s) RETURNING id""",
             (owner, uuid4(), Jsonb({"essay_id": str(essay), "book_id": str(row["book_id"])}),
@@ -416,8 +618,10 @@ def launch(db, owner, plan, fields):
             request_key=%s,execution=%s,expires_at=clock_timestamp()+interval '24 hours' WHERE id=%s""",
             (essay, run, job, fields.request_key, fields.execution, plan))
         for i in range(len(data["steps"])):
-            conn.execute("INSERT INTO full_reading_steps(owner_id,plan_id,position,state) VALUES (%s,%s,%s,'pending')",
-                         (owner, plan, i))
+            copied = bool(reused_steps and i < len(reused_steps) - 1)
+            conn.execute("INSERT INTO full_reading_steps(owner_id,plan_id,position,state,result) VALUES (%s,%s,%s,%s,%s)",
+                         (owner, plan, i, "done" if copied else "pending",
+                          Jsonb(remap_chunks(reused_steps[i]["result"], mapping)) if copied else None))
         return {"essay_id": essay, "state": "confirmed"}
 
 
@@ -487,11 +691,26 @@ def control(db, owner, plan, action):
         return {"state": {"revoke": "revoked", "pause": "paused", "resume": "confirmed"}[action]}
 
 
+def quote_options(text):
+    """Offer exact, bounded excerpts so the model need not reproduce quotations."""
+    options = []
+    for match in re.finditer(r"\S[^\r\n\x00-\x1f]*?(?:[.!?…]+(?=\s|$)|(?=[\r\n\x00-\x1f]|$))", text):
+        candidate = match.group().strip()
+        while candidate and (len(candidate) > 100 or len(candidate.encode("utf-8")) > 200):
+            candidate = candidate.rsplit(maxsplit=1)[0] if " " in candidate else ""
+        if candidate and candidate not in options:
+            options.append(candidate)
+    if len(options) > 6:
+        return [options[round(i * (len(options) - 1) / 5)] for i in range(6)]
+    return options
+
+
 def step_input(index, step, steps, chunks, data):
     base = {"step": index, "kind": step["kind"], "genre": data["genre"]}
     if step["kind"] == "part":
         chunk = chunks[step["part"]]
-        return base | {"source": {"id": str(chunk["id"]), "text": chunk["content"],
+        return base | {"quote_options": quote_options(chunk["content"]),
+                       "source": {"id": str(chunk["id"]), "text": chunk["content"],
                                  "section": str(chunk["section_id"]), "start": chunk["start_char"],
                                  "end": chunk["end_char"]}}
     children = [steps[i]["result"] for i in step["children"]]
@@ -503,17 +722,59 @@ def step_input(index, step, steps, chunks, data):
     if len(leaves) > 6:
         leaves = [leaves[round(i * (len(leaves) - 1) / 5)] for i in range(6)]
     samples = [steps[i]["result"] for i in leaves]
-    ids = list(dict.fromkeys(sample["claims"][0]["chunk_id"] for sample in samples))
     by_id = {str(c["id"]): c for c in chunks}
-    sources = [{"id": i, "text": by_id[i]["content"]} for i in ids]
-    # The book-wide reduction carries only short verified quotations.
-    for source in sources:
-        quote = next(c["quote"] for sample in samples for c in sample["claims"] if c["chunk_id"] == source["id"])
-        source["text"] = quote
+    # Include the root's evidence as well as a bounded sample of the original parts.
+    claims = [c for child in children for c in child["claims"]] + [s["claims"][0] for s in samples]
+    sources, seen = [], set()
+    for claim in claims:
+        source_id, quote = claim["chunk_id"], claim["quote"]
+        if source_id not in by_id or not quote or quote not in by_id[source_id]["content"]:
+            raise InvalidReadingOutput("source_id")
+        if source_id not in seen:
+            sources.append({"id": source_id, "text": quote})
+            seen.add(source_id)
     context = [{k: item[k] for k in ("id", "version", "text", "kind", "origin", "confirmation")}
                for item in data["context"]]
-    return base | {"children": children, "sources": sources, "sample_summaries": [s["summary"] for s in samples], "context": context,
+    def summary_excerpt(text, limit):
+        if len(text) <= limit:
+            return text
+        return text[:limit + 1].rsplit(" ", 1)[0].rstrip()
+    root = children[0]
+    if data.get("chapter_range"):
+        from . import ai_usage
+        from .full_reading_transport import request
+        root_ids = {c["chunk_id"] for c in root["claims"]}
+        result = base | {"book_summary": root["summary"],
+                         "root_claims": [{"chunk_id": c["chunk_id"], "text": c["text"]} for c in root["claims"]],
+                         "sources": sources, "sample_summaries": [s["summary"] for s in samples],
+                         "context": context, "goal": data["goal"], "style": data["style"], "pages": data["pages"]}
+        def fits():
+            return len(ai_usage.canonical("full_reading", MODEL, request("essay", result), OUTPUT["essay"])) + 4096 <= INPUT
+        # Preserve complete quotes, root claims and portrait items. Drop optional samples as needed.
+        while result["sample_summaries"] and not fits():
+            result["sample_summaries"].pop()
+        while not fits():
+            optional = next((i for i in range(len(sources) - 1, -1, -1) if sources[i]["id"] not in root_ids), None)
+            if optional is None:
+                raise Problem("ai_budget")
+            sources.pop(optional)
+        return result
+    return base | {"book_summary": summary_excerpt(root["summary"], 160),
+                   "root_claims": [{"chunk_id": c["chunk_id"], "text": c["text"]} for c in root["claims"]],
+                   "sources": sources, "sample_summaries": [summary_excerpt(s["summary"], 80) for s in samples], "context": context,
                    "goal": data["goal"], "style": data["style"], "pages": data["pages"]}
+
+
+def validate_essay_sources(draft, inp):
+    allowed = {s["id"]: s["text"] for s in inp["sources"]}
+    if any(str(source) not in allowed for p in draft.paragraphs for source in p.sources):
+        raise InvalidReadingOutput("source_id")
+    for note in draft.notes:
+        source = allowed.get(str(note.chunk_id)) if note.chunk_id else None
+        if note.chunk_id and source is None:
+            raise InvalidReadingOutput("source_id")
+        if note.quote and (source is None or note.quote not in source):
+            raise InvalidReadingOutput("quote")
 
 
 def process(db, claim, transport=None):
@@ -537,6 +798,7 @@ def process(db, claim, transport=None):
 
     active_position = None
     live = False
+    response_received = False
     try:
         while True:
             with db.connect() as conn:
@@ -582,6 +844,7 @@ def process(db, claim, transport=None):
                     WHERE owner_id=%s AND plan_id=%s AND position=%s""", (owner, row["id"], index))
                 plan_id, stamp = row["id"], row["digest"]
                 active_position = index
+                response_received = False
 
             def check():
                 with db.connect() as conn:
@@ -592,22 +855,18 @@ def process(db, claim, transport=None):
 
             adapter = transport or (OpenAITransport(db.settings) if live else FixtureTransport())
             output = adapter.call(spec["kind"], payload, plan_digest=stamp, check=check, book_id=row["book_id"])
+            response_received = True
             if spec["kind"] != "essay":
-                brief = Brief.model_validate(output)
-                allowed = ({inp["source"]["id"]} if spec["kind"] == "part" else
-                           {c["chunk_id"] for child in inp["children"] for c in child["claims"]})
-                texts = {str(c["id"]): c["content"] for c in chunks}
-                if any(str(c.chunk_id) not in allowed or c.quote not in texts[str(c.chunk_id)] for c in brief.claims):
-                    raise Problem("reading_invalid")
+                brief = validate_brief(output, spec["kind"], inp, chunks)
                 output = brief.model_dump(mode="json")
             else:
-                draft = EssayDraft.model_validate(output)
-                allowed = {s["id"] for s in inp["sources"]}
-                if any(str(s) not in allowed for p in draft.paragraphs for s in p.sources) or any(
-                        n.chunk_id and str(n.chunk_id) not in allowed for n in draft.notes):
-                    raise Problem("reading_invalid")
+                try:
+                    draft = EssayDraft.model_validate(output)
+                except ValidationError:
+                    raise InvalidReadingOutput("schema") from None
+                validate_essay_sources(draft, inp)
                 if data["context"] and not any(n.kind == "personal" for n in draft.notes):
-                    raise Problem("reading_invalid")
+                    raise InvalidReadingOutput("personal_note")
                 with db.connect() as conn:
                     material = reading.material(conn, essay)
                 metrics = SourceVerifier().verify(draft, material)
@@ -653,9 +912,14 @@ def process(db, claim, transport=None):
             row = conn.execute("""SELECT * FROM full_reading_plans WHERE owner_id=%s AND essay_id=%s FOR UPDATE""",
                                (owner, essay_id)).fetchone()
             if row and row["state"] in ("confirmed", "running"):
-                uncertain = live and (active_position is not None or any(s["state"] == "sending" for s in
-                    conn.execute("SELECT state FROM full_reading_steps WHERE owner_id=%s AND plan_id=%s",
-                                 (owner, row["id"])).fetchall()))
+                invalid = isinstance(error, (InvalidReadingOutput, SourceValidationError))
+                usage = conn.execute("""SELECT status FROM ai_usage WHERE scope_digest=%s AND scope_book_id=%s
+                    AND scope_step=%s AND status<>'cancelled'""",
+                    (row["digest"], row["book_id"], active_position)).fetchall() if live and active_position is not None else []
+                uncertain = live and not invalid and (
+                    any(u["status"] in ("reserved", "unknown") for u in usage)
+                    or (not response_received and not usage and isinstance(error, Problem)
+                        and error.code == "ai_usage_unknown"))
                 if uncertain:
                     conn.execute("""UPDATE full_reading_steps SET state='unknown',updated_at=clock_timestamp()
                         WHERE owner_id=%s AND plan_id=%s AND state='sending'""", (owner, row["id"]))
@@ -663,10 +927,17 @@ def process(db, claim, transport=None):
                     conn.execute("""UPDATE full_reading_steps SET state=%s,updated_at=clock_timestamp()
                         WHERE owner_id=%s AND plan_id=%s AND position=%s AND state='sending'""",
                         ("unknown" if uncertain else "pending", owner, row["id"], active_position))
+                    if invalid or response_received:
+                        reason = error.details["validation_reason"] if invalid else "processing"
+                        conn.execute("""UPDATE full_reading_steps SET result=%s,updated_at=clock_timestamp()
+                            WHERE owner_id=%s AND plan_id=%s AND position=%s""",
+                            (Jsonb({"validation_error": reason}),
+                             owner, row["id"], active_position))
                 conn.execute("UPDATE full_reading_plans SET state=%s WHERE id=%s",
                              ("unknown" if uncertain else "failed", row["id"]))
                 conn.execute("""UPDATE work_runs SET status='failed',error_code=%s,updated_at=clock_timestamp()
-                    WHERE owner_id=%s AND id=%s""", ("ai_usage_unknown" if uncertain else "reading_invalid", owner, row["run_id"]))
+                    WHERE owner_id=%s AND id=%s""", ("ai_usage_unknown" if uncertain else
+                        error.code if isinstance(error, Problem) else "reading_invalid", owner, row["run_id"]))
         if isinstance(error, Problem):
             raise
         raise Problem("reading_invalid") from None
