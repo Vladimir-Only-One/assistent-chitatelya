@@ -97,9 +97,22 @@ def payload_digest(operation, model, payload, max_output):
     return hashlib.sha256(canonical(operation, model, payload, max_output)).hexdigest()
 
 
-def load_policy(settings):
+def load_policy(settings, plan_digest=None):
     if not settings.ai_external_enabled:
         raise Problem("ai_policy")
+    if settings.access_mode == "cloud" and settings.public_demo_enabled:
+        now = datetime.now(timezone.utc)
+        if (not settings.public_demo_active() or not settings.cloud_ai_starts_at
+                or not settings.cloud_ai_expires_at or not settings.cloud_ai_starts_at <= now < settings.cloud_ai_expires_at
+                or not plan_digest or len(plan_digest) != 64
+                or any(c not in "0123456789abcdef" for c in plan_digest)):
+            raise Problem("ai_policy")
+        policy = Policy(version="public-demo-1", pilot_id="full-reading-cloud", enabled=True,
+                        expires_at=settings.cloud_ai_expires_at, budget_usd=Decimal("5"), max_requests=10000,
+                        permissions=[Permission(operation="full_reading", model="gpt-6-luna", max_input_tokens=16000,
+                                                max_output_tokens=50000, max_cost_usd=Decimal("1"),
+                                                payload_hashes=[plan_digest])])
+        return policy, hashlib.sha256(policy.model_dump_json().encode()).digest()
     try:
         inline = settings.ai_policy_json.get_secret_value().strip()
         if inline and settings.ai_policy_file:
@@ -155,7 +168,8 @@ def authorize(settings, operation, model, payload, max_output):
         raise Problem("ai_retry")
     if not settings.openai_api_key.get_secret_value().strip() or operation == "reading":
         raise Problem("ai_policy")
-    policy, stamp = load_policy(settings)
+    scope = _full_reading.get() if operation == "full_reading" else None
+    policy, stamp = load_policy(settings, scope[0] if scope else None)
     kind = "embedding" if operation == "embedding" else "responses"
     version, price_cap, rates = load_price(model, kind)
     encoded = canonical(operation, model, payload, max_output)
@@ -164,7 +178,6 @@ def authorize(settings, operation, model, payload, max_output):
         scope = _reading_pilot.get()
         if not scope or scope[0] != digest or not policy.pilot_id.startswith(("reading-12-2-", "reading-12-4-")):
             raise Problem("ai_policy")
-    scope = _full_reading.get() if operation == "full_reading" else None
     if operation == "full_reading" and (not scope or not scope[2] or scope[3] is None
                                         or not policy.pilot_id.startswith("full-reading-")):
         raise Problem("ai_policy")
@@ -226,7 +239,7 @@ def metered_call(settings, operation, model, payload, max_output, send, usage, *
 
     # A changed or disabled policy must not authorize an already reserved call.
     try:
-        _, current_stamp = load_policy(settings)
+        _, current_stamp = load_policy(settings, scope[0] if scope else None)
         if current_stamp != stamp:
             raise Problem("ai_policy")
         if pilot_once:

@@ -52,6 +52,7 @@ class Launch(RequestBody):
     request_key: UUID
     confirmed: Literal[True]
     execution: Literal["fixture", "live"] = "fixture"
+    demo_consent: bool = False
 
 
 class FinalRequest(RequestBody):
@@ -303,8 +304,16 @@ def prepare(db, owner, book, fields):
             conn.execute("INSERT INTO full_reading_items VALUES (%s,%s,%s)", (owner, plan, UUID(item["id"])))
         for section in dict.fromkeys(p["section"] for p in data["parts"]):
             conn.execute("INSERT INTO full_reading_sections VALUES (%s,%s,%s,%s)", (owner, plan, book, UUID(section)))
+        available = False
+        if db.settings.public_demo_enabled:
+            try:
+                live_approval(db.settings, {"digest": stamp, "snapshot": data, "public_consent_at": True})
+                available = True
+            except Problem:
+                pass
         return {"id": plan, "digest": stamp, "snapshot": data, "suggested": suggested,
-                "external_enabled": False, "state": "prepared"}
+                "external_enabled": available, "live_available": available,
+                "public_demo": db.settings.public_demo_enabled, "state": "prepared"}
 
 
 def reuse_source(conn, owner, book, source_id, seen=None):
@@ -473,12 +482,14 @@ def detail(db, owner, plan):
             WHERE scope_book_id=%s AND scope_digest=%s AND status<>'cancelled'""",
             (row["book_id"], row["digest"])).fetchone()
         try:
-            live_approval(db.settings, row)
+            live_approval(db.settings, row | ({"public_consent_at": True}
+                          if db.settings.public_demo_enabled and row["state"] == "prepared" else {}))
             live_available = True
         except Problem:
             live_available = False
         return {k: row[k] for k in ("id", "digest", "state", "essay_id", "expires_at")} | {
-            "snapshot": row["snapshot"], "live_available": live_available, "progress": progress,
+            "snapshot": row["snapshot"], "live_available": live_available,
+            "public_demo": db.settings.public_demo_enabled, "progress": progress,
             "error_code": failure["error_code"] if failure else None, "usage": usage, **counts}
 
 
@@ -511,6 +522,12 @@ def live_approval(settings, row):
     from .ai_usage import load_policy
     if not settings.ai_external_enabled:
         raise Problem("ai_policy")
+    if settings.public_demo_enabled:
+        policy, _ = load_policy(settings, row["digest"])
+        if (not row.get("public_consent_at") or row["snapshot"]["model"] != MODEL
+                or Decimal(row["snapshot"]["reserve_usd"]) > policy.budget_usd):
+            raise Problem("ai_policy")
+        return policy
     try:
         inline = settings.full_reading_approval_json.get_secret_value().strip()
         if inline and settings.full_reading_approval_file:
@@ -555,6 +572,11 @@ def launch(db, owner, plan, fields):
         if row["snapshot"]["blockers"]:
             raise Problem("ai_budget")
         if fields.execution == "live":
+            if db.settings.public_demo_enabled:
+                if not fields.demo_consent:
+                    raise Problem("ai_policy")
+                conn.execute("UPDATE full_reading_plans SET public_consent_at=clock_timestamp() WHERE id=%s", (plan,))
+                row = row | {"public_consent_at": True}
             live_approval(db.settings, row)
         data = row["snapshot"]
         jobs.job_capacity(conn, db, owner)

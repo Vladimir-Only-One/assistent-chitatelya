@@ -108,11 +108,13 @@ class Settings(BaseSettings):
                 raise ValueError("Cloud AI is restricted to explicitly approved full readings")
             if self.ai_external_enabled:
                 if (not self.openai_api_key.get_secret_value().strip() or self.openai_model != "gpt-6-luna"
-                        or not (self.ai_policy_file or self.ai_policy_json.get_secret_value().strip())
-                        or not (self.full_reading_approval_file or self.full_reading_approval_json.get_secret_value().strip())
+                        or (not self.public_demo_enabled and not (self.ai_policy_file or self.ai_policy_json.get_secret_value().strip()))
+                        or (not self.public_demo_enabled and not (self.full_reading_approval_file or self.full_reading_approval_json.get_secret_value().strip()))
                         or not self.cloud_ai_starts_at or not self.cloud_ai_expires_at
                         or self.cloud_ai_starts_at.utcoffset() is None or self.cloud_ai_expires_at.utcoffset() is None
-                        or not 0 < (self.cloud_ai_expires_at - self.cloud_ai_starts_at).total_seconds() <= 7 * 86400):
+                        or not 0 < (self.cloud_ai_expires_at - self.cloud_ai_starts_at).total_seconds() <= 7 * 86400
+                        or (self.public_demo_enabled and (self.cloud_ai_starts_at < self.public_demo_starts_at
+                            or self.cloud_ai_expires_at > self.public_demo_expires_at))):
                     raise ValueError("Cloud AI requires a bounded approval window and explicit policy")
         if self.job_lease_seconds <= self.demo_step_seconds + self.worker_poll_seconds:
             raise ValueError("Job lease must exceed step delay plus poll delay")

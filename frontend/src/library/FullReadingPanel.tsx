@@ -11,7 +11,7 @@ type Snapshot = { context: Item[]; parts: { section: string; start: number; end:
   input_limit?: number; output_limits?: Record<string, number>; price_version?: string; exclusions?: Record<string, number>
   planned_requests?: number; reused_steps?: number; reuse?: { plan_id: string }; version?: string
   chapter_range?: ChapterRange | null; genre?: string; source_essay_id?: string | null; discussion_id?: string | null }
-type Plan = { id: string; digest: string; snapshot: Snapshot; suggested?: Item[]; state: string
+type Plan = { id: string; digest: string; snapshot: Snapshot; suggested?: Item[]; state: string; public_demo?: boolean
   essay_id?: string | null; done?: number; uncertain?: number; live_available?: boolean
   progress?: { position: number; state: string; validation_error?: string | null }[]; error_code?: string | null
   usage?: { requests: number; input_tokens: number; output_tokens: number; estimated_usd: string; accounted_usd: string } }
@@ -53,6 +53,7 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
   const [selected, setSelected] = useState<string[]>([])
   const [dirty, setDirty] = useState(false)
   const [confirmed, setConfirmed] = useState(false)
+  const [demoConsent, setDemoConsent] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -107,20 +108,20 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
     setBusy(true); setError('')
     try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
   }
-  function invalidate() { setPlan(undefined); setConfirmed(false); setDirty(false); setPartText(''); key.current = crypto.randomUUID() }
+  function invalidate() { setPlan(undefined); setConfirmed(false); setDemoConsent(false); setDirty(false); setPartText(''); key.current = crypto.randomUUID() }
   async function preview(useSelection = false) {
     const items = useSelection ? (plan?.suggested ?? plan?.snapshot.context ?? []).filter(i => selected.includes(i.id)).map(({ id, version }) => ({ id, version })) : null
     const next = await api<Plan>(base + '/preview', { method: 'POST',
       body: { goal, style, pages, genre, source_essay_id: source || null, discussion_id: discussion || null, items,
         chapter_range: rangeEnabled ? { start_id: startChapter, end_id: endChapter } : null } })
-    setPlan(next); setSelected(next.snapshot.context.map(i => i.id)); setDirty(false); setConfirmed(false)
+    setPlan(next); setSelected(next.snapshot.context.map(i => i.id)); setDirty(false); setConfirmed(false); setDemoConsent(false)
     key.current = crypto.randomUUID()
   }
   async function launch(execution: 'fixture' | 'live') {
     if (!plan || !confirmed || dirty) return
     await api(base + '/' + plan.id + '/launch', { method: 'POST',
-      body: { digest: plan.digest, request_key: key.current, confirmed: true, execution } })
-    setPlan(await api<Plan>(base + '/' + plan.id)); setConfirmed(false)
+      body: { digest: plan.digest, request_key: key.current, confirmed: true, execution, demo_consent: demoConsent } })
+    setPlan(await api<Plan>(base + '/' + plan.id)); setConfirmed(false); setDemoConsent(false)
   }
   async function control(action: string) {
     if (!plan) return
@@ -150,7 +151,7 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
       setStartChapter(s.chapter_range.start_id); setEndChapter(s.chapter_range.end_id)
     }
     setSelected(s.context.map(i => i.id)); setConfirmed(false); setDirty(false); setPartText('')
-    key.current = crypto.randomUUID(); setPlan(next)
+    key.current = crypto.randomUUID(); setDemoConsent(false); setPlan(next)
   }
   return <section className="library-form" aria-label="Полное персональное чтение">
     <h4>Полное персональное чтение</h4>
@@ -219,10 +220,16 @@ export function FullReadingPanel({ bookId, openEssay }: { bookId: string; openEs
           })}>Показать текст части {i + 1}</button></li>)}</ol>
           {partText && <pre className="library-text">{partText}</pre>}
         </details>
+        {plan.public_demo && plan.live_available && <label>
+          <input type="checkbox" checked={demoConsent} disabled={dirty} onChange={e => setDemoConsent(e.target.checked)} />
+          Разрешаю передать выбранный текст книги и отмеченные высказывания в OpenAI для этого запуска.
+          У меня есть право на передачу материала. Результат и данные будут доступны другим посетителям кабинета.
+          Общий лимит тестового кабинета — 5 USD.
+        </label>}
         <label><input type="checkbox" checked={confirmed} disabled={dirty} onChange={e => setConfirmed(e.target.checked)} />
           Подтверждаю состав и параметры этого плана</label>
         <button disabled={busy || !confirmed || dirty || !!plan.snapshot.blockers?.length} onClick={() => void run(() => launch('fixture'))}>Запустить локальную проверку</button>
-        <button disabled={busy || !confirmed || dirty || !!plan.snapshot.blockers?.length || !plan.live_available} onClick={() => void run(() => launch('live'))}>Запустить утверждённую передачу</button>
+        <button disabled={busy || !confirmed || dirty || !!plan.snapshot.blockers?.length || !plan.live_available || (!!plan.public_demo && !demoConsent)} onClick={() => void run(() => launch('live'))}>Запустить утверждённую передачу</button>
         <button disabled={busy} onClick={() => void run(async () => setPlan(await api<Plan>(base + '/' + plan.id)))}>Проверить отдельное разрешение</button>
       </>}
       {plan.done !== undefined && <p>Сохранено шагов {plan.done} из {plan.snapshot.steps.length}; неопределённых {plan.uncertain ?? 0}.</p>}

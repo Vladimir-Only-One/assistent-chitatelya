@@ -8,7 +8,7 @@ from .config import Settings, privacy_journal_path
 from .errors import Problem
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
-SCHEMA_VERSION = 33
+SCHEMA_VERSION = 34
 DEMO_SCHEMA = "reader_public_demo"
 
 
