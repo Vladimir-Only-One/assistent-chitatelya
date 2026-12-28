@@ -85,7 +85,7 @@ def main():
     from .config import Settings
 
     try:
-        Settings()
+        settings = Settings()
     except ValueError:
         parser.error("Cloud configuration is invalid. Check settings without printing secrets.")
 
@@ -99,6 +99,11 @@ def main():
     if args.action == "initialize-new":
         return subprocess.call([*storage, "initialize-new", "--confirm-new-installation"])
     bootstrap = os.environ.get("CLOUD_BOOTSTRAP_NEW", "")
+    if settings.public_demo_enabled:
+        if bootstrap:
+            parser.error("Remove the one-time cloud bootstrap flag before enabling the demo.")
+        if subprocess.call([python, "-m", "app.demo_storage"]) != 0:
+            return 1
     if bootstrap not in ("", BOOTSTRAP_CONFIRMATION):
         parser.error("Invalid CLOUD_BOOTSTRAP_NEW confirmation.")
     if not prepare_storage(migrate, storage, bootstrap):

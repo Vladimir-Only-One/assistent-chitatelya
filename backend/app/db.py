@@ -9,6 +9,7 @@ from .errors import Problem
 
 MIGRATIONS = Path(__file__).resolve().parent.parent / "migrations"
 SCHEMA_VERSION = 33
+DEMO_SCHEMA = "reader_public_demo"
 
 
 class JournalConnection(psycopg.Connection):
@@ -43,8 +44,18 @@ class Database:
         directory = privacy_journal_path(self.settings.book_storage_dir, self.settings.privacy_journal_dir)
         conn = JournalConnection.connect(
             self.settings.database_url.get_secret_value(), connect_timeout=3, row_factory=dict_row,
+            **({"options": f"-c search_path={DEMO_SCHEMA},pg_catalog"} if self.settings.public_demo_enabled else {}),
         )
         conn.journal_directory = directory
+        if self.settings.public_demo_enabled:
+            try:
+                conn.autocommit = True
+                if conn.execute("SELECT current_schema() AS name").fetchone()["name"] != DEMO_SCHEMA:
+                    raise psycopg.OperationalError("Public demo schema is unavailable.")
+                conn.autocommit = False
+            except Exception:
+                conn.close()
+                raise
         if self.runtime:
             try:
                 # The guard must not start a transaction before callers set isolation.

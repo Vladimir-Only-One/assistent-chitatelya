@@ -3,7 +3,7 @@ import os
 from typing import Literal
 from pathlib import Path
 from decimal import Decimal
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     app_origin: str = "http://127.0.0.1:8080"
     access_mode: Literal["local", "cloud"] = "local"
     cloud_password_hash: SecretStr = SecretStr("")
+    public_demo_enabled: bool = False
+    public_demo_starts_at: datetime | None = None
+    public_demo_expires_at: datetime | None = None
     openai_api_key: SecretStr = SecretStr("")
     openai_model: str = ""
     openai_timeout_seconds: int = Field(default=30, ge=2, le=120)
@@ -75,6 +78,8 @@ class Settings(BaseSettings):
     def check_runtime_limits(self):
         origin = urlsplit(self.app_origin)
         if self.access_mode == "local":
+            if self.public_demo_enabled:
+                raise ValueError("Public demo requires cloud mode")
             if (origin.scheme != "http" or origin.hostname != "127.0.0.1"
                     or self.app_origin != f"http://{origin.netloc}" or origin.username is not None):
                 raise ValueError("Local APP_ORIGIN must be an HTTP loopback origin on 127.0.0.1")
@@ -87,6 +92,16 @@ class Settings(BaseSettings):
                 origin.port
             except ValueError:
                 raise ValueError("Invalid cloud origin port") from None
+            if self.public_demo_enabled:
+                start, end = self.public_demo_starts_at, self.public_demo_expires_at
+                if (not start or not end or start.utcoffset() is None or end.utcoffset() is None
+                        or not timedelta(0) < end - start <= timedelta(days=7)
+                        or not self.cloud_storage_root or not self.cloud_storage_root.is_absolute()):
+                    raise ValueError("Public demo requires a bounded window and persistent storage")
+                root = self.cloud_storage_root / "public-demo"
+                object.__setattr__(self, "cloud_storage_root", root)
+                object.__setattr__(self, "book_storage_dir", root / "books")
+                object.__setattr__(self, "privacy_journal_dir", root / "privacy-journal")
             if (self.chat_provider != "fixture"
                     or self.interview_provider != "fixture" or self.work_provider != "fixture"
                     or self.work_openai_approved):
@@ -104,6 +119,10 @@ class Settings(BaseSettings):
         if self.worker_stale_seconds <= max(self.demo_step_seconds, self.worker_poll_seconds):
             raise ValueError("Worker heartbeat threshold must exceed step and poll delays")
         return self
+
+    def public_demo_active(self) -> bool:
+        return bool(self.public_demo_enabled and self.public_demo_starts_at and self.public_demo_expires_at
+                    and self.public_demo_starts_at <= datetime.now(timezone.utc) < self.public_demo_expires_at)
 
     @property
     def llm_configured(self) -> bool:

@@ -1,7 +1,7 @@
 import { createContext, useEffect, useState, type ReactNode } from 'react'
 import { api, ApiError, errorText, setCsrfToken } from './api'
 
-type Session = { mode: 'local' | 'cloud'; authenticated: boolean; csrf: string | null }
+type Session = { mode: 'local' | 'cloud' | 'demo'; authenticated: boolean; csrf: string | null }
 export const AccessModeContext = createContext<Session['mode']>('cloud')
 
 export function AccessGate({ children }: { children: ReactNode }) {
@@ -20,8 +20,8 @@ export function AccessGate({ children }: { children: ReactNode }) {
     let active = true
     api<Session>('/auth/session').then(value => {
       if (!active) return
-      if (!['local', 'cloud'].includes(value.mode) || typeof value.authenticated !== 'boolean'
-          || (value.mode === 'cloud' && value.authenticated && !value.csrf)) {
+      if (!['local', 'cloud', 'demo'].includes(value.mode) || typeof value.authenticated !== 'boolean'
+          || (value.mode !== 'local' && value.authenticated && !value.csrf)) {
         setError('Не удалось проверить вход.'); return
       }
       apply(value)
@@ -61,6 +61,9 @@ export function AccessGate({ children }: { children: ReactNode }) {
     {error && <p role="alert">{error}</p>}
   </section>
   return <>
+    {session.mode === 'demo' && <p role="status" className="notice">
+      Публичный тестовый кабинет. Данные общие для всех посетителей. Не добавляйте личные сведения.
+    </p>}
     {session.mode === 'cloud' && <div className="access-controls">
       <button disabled={busy} onClick={() => void logout()}>Выйти из кабинета</button>
       {error && <p role="alert">{error}</p>}

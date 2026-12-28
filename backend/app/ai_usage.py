@@ -114,6 +114,8 @@ def load_policy(settings):
         if settings.access_mode == "cloud":
             if (not settings.cloud_ai_starts_at or not settings.cloud_ai_expires_at
                     or not settings.cloud_ai_starts_at <= now < settings.cloud_ai_expires_at
+                    or (settings.public_demo_enabled and (not settings.public_demo_active()
+                        or policy.expires_at > settings.public_demo_expires_at))
                     or policy.expires_at > settings.cloud_ai_expires_at
                     or policy.pilot_id != "full-reading-cloud"
                     or policy.budget_usd > Decimal("5")
