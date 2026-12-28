@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { api, type Readiness } from './api'
 import { Chat } from './Chat'
 import { Jobs } from './Jobs'
@@ -17,7 +17,7 @@ import { IntellectualHistory } from './history/IntellectualHistory'
 import { QualityComparison } from './quality/QualityComparison'
 import { EssayQuality } from './quality/EssayQuality'
 import { CabinetOverview } from './CabinetOverview'
-import { AccessGate } from './AccessGate'
+import { AccessGate, AccessModeContext } from './AccessGate'
 
 type Tab = 'overview' | 'chat' | 'jobs' | 'interests' | 'portrait' | 'interview' | 'library' | 'reflections' | 'knowledge' | 'connections' | 'external' | 'recommendations' | 'history' | 'quality' | 'essay-quality'
 
@@ -26,6 +26,7 @@ export function App() {
 }
 
 function CabinetApp() {
+  const accessMode = useContext(AccessModeContext)
   const [tab, setTab] = useState<Tab>('overview')
   const [source, setSource] = useState<LibrarySource>()
   const [reflectionId, setReflectionId] = useState<string>()
@@ -77,7 +78,7 @@ function CabinetApp() {
           <BookMark />
           <h1>Ассистент читателя</h1>
         </div>
-        <span className="local-label">Локальная проверка</span>
+        {accessMode === 'local' && <span className="local-label">Локальная проверка</span>}
       </header>
       <main className="cabinet-layout">
         <aside className="cabinet-sidebar">

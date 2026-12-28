@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { createContext, useEffect, useState, type ReactNode } from 'react'
 import { api, ApiError, errorText, setCsrfToken } from './api'
 
 type Session = { mode: 'local' | 'cloud'; authenticated: boolean; csrf: string | null }
+export const AccessModeContext = createContext<Session['mode']>('cloud')
 
 export function AccessGate({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session>()
@@ -64,6 +65,6 @@ export function AccessGate({ children }: { children: ReactNode }) {
       <button disabled={busy} onClick={() => void logout()}>Выйти из кабинета</button>
       {error && <p role="alert">{error}</p>}
     </div>}
-    {children}
+    <AccessModeContext.Provider value={session.mode}>{children}</AccessModeContext.Provider>
   </>
 }
