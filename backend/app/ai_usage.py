@@ -98,17 +98,31 @@ def payload_digest(operation, model, payload, max_output):
 
 
 def load_policy(settings):
-    if not settings.ai_external_enabled or settings.ai_policy_file is None:
+    if not settings.ai_external_enabled:
         raise Problem("ai_policy")
     try:
-        raw = settings.ai_policy_file.read_bytes()
+        inline = settings.ai_policy_json.get_secret_value().strip()
+        if inline and settings.ai_policy_file:
+            raise ValueError()
+        raw = inline.encode("utf-8") if inline else settings.ai_policy_file.read_bytes()
         if len(raw) > 1024 * 1024:
             raise ValueError()
         policy = Policy.model_validate_json(raw)
-        if not policy.enabled or policy.expires_at <= datetime.now(timezone.utc):
+        now = datetime.now(timezone.utc)
+        if not policy.enabled or policy.expires_at <= now:
             raise ValueError()
+        if settings.access_mode == "cloud":
+            if (not settings.cloud_ai_starts_at or not settings.cloud_ai_expires_at
+                    or not settings.cloud_ai_starts_at <= now < settings.cloud_ai_expires_at
+                    or policy.expires_at > settings.cloud_ai_expires_at
+                    or policy.pilot_id != "full-reading-cloud"
+                    or policy.budget_usd > Decimal("5")
+                    or not policy.permissions
+                    or any(p.operation != "full_reading" or p.model != "gpt-6-luna"
+                           for p in policy.permissions)):
+                raise ValueError()
         return policy, hashlib.sha256(raw).digest()
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         raise Problem("ai_policy") from None
 
 

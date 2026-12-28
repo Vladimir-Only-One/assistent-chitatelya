@@ -509,10 +509,13 @@ class Approval(RequestBody):
 def live_approval(settings, row):
     """A separate owner decision is mandatory. The existing privacy policy stays in force."""
     from .ai_usage import load_policy
-    if not settings.ai_external_enabled or not settings.full_reading_approval_file:
+    if not settings.ai_external_enabled:
         raise Problem("ai_policy")
     try:
-        raw = settings.full_reading_approval_file.read_bytes()
+        inline = settings.full_reading_approval_json.get_secret_value().strip()
+        if inline and settings.full_reading_approval_file:
+            raise ValueError()
+        raw = inline.encode("utf-8") if inline else settings.full_reading_approval_file.read_bytes()
         if len(raw) > 16384:
             raise ValueError()
         approval = Approval.model_validate_json(raw)
@@ -534,7 +537,7 @@ def live_approval(settings, row):
                                               for n in OUTPUT.values()) for p in policy.permissions):
             raise ValueError()
         return approval
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         raise Problem("ai_policy") from None
 
 

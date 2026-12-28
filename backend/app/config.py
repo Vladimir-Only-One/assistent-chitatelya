@@ -3,6 +3,7 @@ import os
 from typing import Literal
 from pathlib import Path
 from decimal import Decimal
+from datetime import datetime
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,6 +33,10 @@ class Settings(BaseSettings):
     ai_external_enabled: bool = False
     ai_policy_file: Path | None = None
     full_reading_approval_file: Path | None = None
+    ai_policy_json: SecretStr = SecretStr("")
+    full_reading_approval_json: SecretStr = SecretStr("")
+    cloud_ai_starts_at: datetime | None = None
+    cloud_ai_expires_at: datetime | None = None
     chat_provider: Literal["fixture", "openai"] = "fixture"
     interview_provider: Literal["fixture", "openai"] = "fixture"
     book_storage_dir: Path = Path(__file__).resolve().parents[2] / ".local" / "books"
@@ -82,10 +87,18 @@ class Settings(BaseSettings):
                 origin.port
             except ValueError:
                 raise ValueError("Invalid cloud origin port") from None
-            if (self.ai_external_enabled or self.chat_provider != "fixture"
+            if (self.chat_provider != "fixture"
                     or self.interview_provider != "fixture" or self.work_provider != "fixture"
-                    or self.work_openai_approved or self.ai_policy_file or self.full_reading_approval_file):
-                raise ValueError("External AI access must be disabled in cloud mode")
+                    or self.work_openai_approved):
+                raise ValueError("Cloud AI is restricted to explicitly approved full readings")
+            if self.ai_external_enabled:
+                if (not self.openai_api_key.get_secret_value().strip() or self.openai_model != "gpt-6-luna"
+                        or not (self.ai_policy_file or self.ai_policy_json.get_secret_value().strip())
+                        or not (self.full_reading_approval_file or self.full_reading_approval_json.get_secret_value().strip())
+                        or not self.cloud_ai_starts_at or not self.cloud_ai_expires_at
+                        or self.cloud_ai_starts_at.utcoffset() is None or self.cloud_ai_expires_at.utcoffset() is None
+                        or not 0 < (self.cloud_ai_expires_at - self.cloud_ai_starts_at).total_seconds() <= 7 * 86400):
+                    raise ValueError("Cloud AI requires a bounded approval window and explicit policy")
         if self.job_lease_seconds <= self.demo_step_seconds + self.worker_poll_seconds:
             raise ValueError("Job lease must exceed step delay plus poll delay")
         if self.worker_stale_seconds <= max(self.demo_step_seconds, self.worker_poll_seconds):
